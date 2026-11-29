@@ -1,5 +1,5 @@
 import { translateText } from './i18n.js';
-// Questions sit on two axes. The category is the kind of work asked for (writing, reasoning, design, 3D):
+// Questions sit on two axes. The category is the kind of work asked for (writing, reasoning, design, 3D, games):
 // it groups the library and the leaderboard, decides which submission formats a question accepts and
 // how its works are judged. Stored names stay as they are, so links and votes keep working; `label` is
 // what readers see. `judging: 'ai'` keeps a category out of blind comparison and the leaderboard; its
@@ -10,6 +10,7 @@ export const CATEGORIES = [
   { name: '推理', label: '推理', note: '数学、逻辑与哲学 · AI 评分', slug: 'reasoning', glyph: 'reason', templates: ['text'], judging: 'ai' },
   { name: '静态网页', label: '设计', note: '页面布局、交互与可视化', slug: 'page', glyph: 'desktop', templates: ['static'], judging: 'vote' },
   { name: '建模', label: '三维', note: '三维场景、模型与模拟', slug: 'model', glyph: 'cube', templates: ['static'], judging: 'vote' },
+  { name: '游戏', label: '游戏', note: '打开即玩的网页游戏：玩法、操作与关卡', slug: 'game', glyph: 'game', templates: ['static'], judging: 'vote' },
   { name: '音乐', label: '音乐', note: '旋律、编曲与音频合成', slug: 'music', glyph: 'music', templates: ['audio'], judging: 'off' },
 ];
 export const TEMPLATE_LABELS = { text: '纯文本 / Markdown', static: '单个 HTML 文件', audio: '单个 MP3 音频' };

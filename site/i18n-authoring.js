@@ -514,4 +514,8 @@ export default {
   '音乐作品必须只上传一个 .mp3 文件，请勿同时选择或拖入多个文件': 'Music works must upload a single .mp3 file only; do not select or drop multiple files',
   '音乐作品必须只上传一个 .mp3 文件（不接受压缩包或其他音频格式）': 'Music works must upload a single .mp3 file only (no archives or other audio formats)',
   '音乐题的完整提示词中须明确要求导出 MP3（请包含 .mp3 或 MP3 导出说明）': 'The full prompt for a Music question must explicitly require exporting an MP3 (include .mp3 or MP3 export instructions)',
+  '游戏': 'Games',
+  '打开即玩的网页游戏：玩法、操作与关卡': 'Browser games that play on open: mechanics, controls and levels',
+  '上传单个 .html 文件，脚本、图片与音效写进页面，打开即可游玩。': 'Upload a single .html file with its scripts, images and sounds included, so it plays on open.',
+  '粘贴完整提示词，写明玩法、操作方式和胜负条件，并要求交出单个打开即可游玩的 HTML 文件。': 'Paste the full prompt. Describe the mechanics, controls and win conditions, and ask for a single HTML file that plays on open.',
 };
