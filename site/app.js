@@ -241,6 +241,11 @@ const recommendationLabels = { popular: '热门', unanswered: '等你来测', ex
 const homeState = { category: '', domain: '', model: '', unanswered: false, query: '', view: 'tasks', sort: Object.hasOwn(questionSorts, store.get('question-sort')) ? store.get('question-sort') : 'random', recommendationBatch: 0, modelQuery: '', vendor: '' };
 // Keep one random position per question until reload, including across filters and catalog updates.
 const questionRandomOrder = new Map();
+// Categories the library lists even before their first question, with what their empty view says.
+const EMPTY_CATEGORY = {
+  游戏: ['游戏分区还没有题目', '欢迎发起第一道游戏题目：写明玩法、操作方式和胜负条件，模型交出一个打开即可游玩的网页。'],
+  音乐: ['音乐分区还没有题目', '为测试LLM制作音乐的能力，不要将生成模型的音乐纳入。欢迎发起第一道音乐题目。'],
+};
 
 // ---- home -----------------------------------------------------------------------------
 // Questioned works stay visible as reference but are left out of every count.
@@ -257,7 +262,7 @@ function libraryStart(crumbs) {
       <h1>题库</h1><p class="side-intro">${['ready', 'static'].includes(catalogState()) ? `${DATA.tasks.length} 道题目 · ${works} 件作品` : '最新题目与作品正在加载'}</p>
       <nav class="side-nav section-nav" aria-label="题库导航">
         ${control('side-link', 'data-home-view="tasks"', true, `${icon('grid')}全部题目${['ready', 'static'].includes(catalogState()) ? `<span class="nav-count">${DATA.tasks.length}</span>` : ''}`)}
-        ${tracksOf(DATA.tasks, { alwaysInclude: ['音乐'] }).map((x) => control('side-link', `data-home-category="${esc(x.name)}"`, false, `${icon(x.glyph)}${esc(x.label)}<span class="nav-count">${x.tasks.length}</span>`)).join('')}
+        ${tracksOf(DATA.tasks, { alwaysInclude: Object.keys(EMPTY_CATEGORY) }).map((x) => control('side-link', `data-home-category="${esc(x.name)}"`, false, `${icon(x.glyph)}${esc(x.label)}<span class="nav-count">${x.tasks.length}</span>`)).join('')}
         <span class="side-divider" aria-hidden="true"></span>
         ${control('side-link', 'data-home-view="models"', false, `${icon('code')}模型索引${['ready', 'static'].includes(catalogState()) ? `<span class="nav-count">${models.length}</span>` : ''}`)}
       </nav>
@@ -313,7 +318,7 @@ function renderLibrary(scopes = [], fresh = true) {
     ? img(screenshotOf(shown), shown.title, 'question-screenshot-preview', eager)
     : shown?.previewModel || shown?.previewLoader
       ? (shown.previewPoster ? img(shown.previewPoster, '', 'question-model-poster', eager) : coverHtml(shown))
-      : shown ? coverHtml(shown, '', eager) : `<span class="question-placeholder">${icon('text')}<span>${counted(t).length ? '暂无预览图' : '等待第一份答案'}</span></span>`;
+      : shown ? coverHtml(shown, '', eager) : `<span class="question-placeholder">${icon(categoryOf(t.category)?.glyph ?? 'text')}<span>${counted(t).length ? '暂无预览图' : '等待第一份答案'}</span></span>`;
   const results = DATA.tasks.flatMap((t) => counted(t).map((r) => ({ t, r })));
   // Build the answer lookup once per catalog, including aliases and unverified answers exactly
   // as the question filter did. A selected model then needs one Set lookup per question.
@@ -499,10 +504,9 @@ function renderLibrary(scopes = [], fresh = true) {
     const emptyBox = $('[data-home-empty]');
     emptyBox.hidden = count > 0;
     if (!count) {
-      const emptyMusic = homeState.category === '音乐' && !homeState.query.trim() && !homeState.domain && !homeState.model;
-      $('h3', emptyBox).textContent = emptyMusic ? '音乐分区还没有题目' : '没有找到这道题';
-      $('p', emptyBox).textContent = emptyMusic
-        ? '为测试LLM制作音乐的能力，不要将生成模型的音乐纳入。欢迎发起第一道音乐题目。'
+      const empty = !homeState.query.trim() && !homeState.domain && !homeState.model ? EMPTY_CATEGORY[homeState.category] : null;
+      $('h3', emptyBox).textContent = empty ? empty[0] : '没有找到这道题';
+      $('p', emptyBox).textContent = empty ? empty[1]
         : (platform.available ? '换个关键词或筛选条件，或者把它发起成一道新题。' : '换个关键词或筛选条件，或浏览全部题目。');
     }
     $('[data-task-new]')?.toggleAttribute('hidden', count === 0);

@@ -31,3 +31,13 @@ test('a library search reuses prompt text across queries and keeps prompt snippe
   assert.equal(search('threejs CSS')(question), null);
   assert.equal(reads, 1);
 });
+
+test('games are single-file pages judged by blind vote, listed after 3D', async () => {
+  const { CATEGORIES, categoryLabel, templatesOf, tracksOf, votedTask } = await import('../site/categories.js');
+  const game = { title: '贪吃蛇', category: '游戏' };
+  assert.deepEqual(templatesOf(game), ['static']);
+  assert.equal(votedTask(game), true);
+  assert.equal(categoryLabel('游戏'), '游戏');
+  assert.deepEqual(CATEGORIES.map((c) => c.name).slice(3, 5), ['建模', '游戏']);
+  assert.deepEqual(tracksOf([], { alwaysInclude: ['游戏'] }).map((x) => [x.slug, x.glyph, x.tasks.length]), [['game', 'game', 0]]);
+});
