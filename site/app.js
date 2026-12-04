@@ -1464,7 +1464,7 @@ function workFacts(t, r) {
     <dl class="facts">
       <div><dt>发布</dt><dd><span data-i18n-ignore>${esc(authorName(r))}</span>${r.addedAt ? ` · <span data-i18n-date="${esc(r.addedAt)}">${formatDate(r.addedAt)}</span>` : ''}</dd></div>
       ${sourceFacts(r)}
-      ${r.files ? `<div><dt>文件</dt><dd>${r.files} 个 · ${formatBytes(r.bytes)}</dd></div>` : ''}
+      ${r.files ? `<div><dt>文件</dt><dd>${r.files} 个${Number.isFinite(r.bytes) ? ` · ${formatBytes(r.bytes)}` : ''}</dd></div>` : ''}
     </dl>
     ${r.note ? `<p data-i18n-ignore class="guide-note">${esc(r.note)}</p>` : ''}
   </div>`;

@@ -23,7 +23,7 @@ function environment({ aborts = false } = {}) {
   } });
   const state = { AbortController, Event, document, window: new EventTarget(), locale: () => 'zh-CN', isSenior: () => true,
     accountVersion: () => version, onPlatformChange: listener => identityListeners.push(listener),
-    store: { get: () => '9999', set() {} }, esc: String, icon: () => '', renderAnnouncementMarkdown: String, console: { warn() {} },
+    store: { get: () => '9999', set() {} }, esc: String, icon: () => '', backdropClick: () => () => false, renderAnnouncementMarkdown: String, console: { warn() {} },
     toast: message => notices.push(message),
     setTimeout(fn, ms) { const id = ++timerId; deadlines.set(id, { fn, ms }); return id; }, clearTimeout: id => deadlines.delete(id),
     setInterval(fn, ms) { const id = ++timerId; intervals.set(id, { fn, ms }); return id; }, clearInterval: id => intervals.delete(id),

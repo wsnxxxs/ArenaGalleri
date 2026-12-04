@@ -1,6 +1,6 @@
 import { locale } from './i18n.js';
 import { accountVersion, api, isSenior, onPlatformChange, toast } from './platform.js';
-import { esc, icon, store } from './ui.js';
+import { backdropClick, esc, icon, store } from './ui.js';
 import { renderAnnouncementMarkdown } from './announcement-markdown.js';
 
 const READ_KEY = 'gallery-announcement-read-through';
@@ -71,9 +71,10 @@ export function openAnnouncements(id = latest()?.id) {
     dialog.remove();
     if (modal === dialog) { modal = null; editing = false; }
   });
+  const fromBackdrop = backdropClick(modal);
   modal.addEventListener('click', event => {
     const button = event.target.closest('button');
-    if (event.target === modal || button?.hasAttribute('data-ann-close') || button?.hasAttribute('data-ann-later')) close();
+    if (fromBackdrop(event) || button?.hasAttribute('data-ann-close') || button?.hasAttribute('data-ann-later')) close();
     else if (button?.hasAttribute('data-ann-read')) close(true);
     else if (button?.hasAttribute('data-ann-add') && isSenior()) { editing = true; render(); }
     else if (button?.hasAttribute('data-ann-cancel')) { editing = false; render(); }

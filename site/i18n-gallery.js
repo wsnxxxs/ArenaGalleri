@@ -261,7 +261,7 @@ export default {
   '暂无截图。': 'No screenshots yet.',
   '这道题的盲评结果 · 按模型与推理档位分别计分': 'Blind-review results for this question · Scored by model and reasoning level',
   '参与这道题的盲评': 'Review this question', '复制失败': 'Copy failed', '核验状态': 'Verification status',
-  '已公开 · {value}': 'Public · {value}', '{count} 个 · {value}': '{count} files · {value}',
+  '已公开 · {value}': 'Public · {value}', '{count} 个 · {value}': '{count} files · {value}', '{count} 个': '{count} files',
   '显示': 'Show', '隐藏': 'Hide', '左': 'Left', '右': 'Right',
   '左栏的作品': 'Work in the left pane', '右栏的作品': 'Work in the right pane', '· 正在载入': '· Loading',
   '本站快捷键': 'Gallery shortcuts', '切换作品': 'Switch works', '表情': 'Reactions',

@@ -13,6 +13,17 @@ export const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)'
 export const pad = (n) => String(n).padStart(2, '0');
 export const byName = (a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' });
 export const formatBytes = (bytes) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
+// A dialog closes on a backdrop click only when the press also began on the backdrop: selecting text
+// in a field and letting go outside the panel ends in a click on the backdrop too.
+export function backdropClick(el) {
+  let pressed = false;
+  el.addEventListener('pointerdown', (event) => { pressed = event.target === el; });
+  return (event) => {
+    const hit = pressed && event.target === el;
+    pressed = false;
+    return hit;
+  };
+}
 
 const ICONS = {
   grid: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>',

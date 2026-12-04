@@ -1,7 +1,7 @@
 import { languageButton, translateText } from './i18n.js';
 // Platform layer: session, uploads, reactions and the dialogs they share. The gallery runs
 // without it as a static archive; `platform.available` is false when no API answers.
-import { $, $$, esc, formatDate, icon } from './ui.js';
+import { $, $$, backdropClick, esc, formatDate, icon } from './ui.js';
 import { bootRead, compatibleBuild, fetchApi, resolveApiMedia, retryRead, setDatapackVersion, staleBuild } from './platform-api.js';
 import { loadTurnstile, mountTurnstile } from './turnstile.js';
 import { CONTACT } from './legal.js';
@@ -546,7 +546,8 @@ export function openDialog({ title, body, className = '', onClose }) {
   document.body.append(dialog);
   const close = () => { if (dialog.open) dialog.close(); };
   dialog.addEventListener('close', () => { dialog.remove(); onClose?.(); });
-  dialog.addEventListener('click', (e) => { if (e.target === dialog || e.target.closest('[data-sheet-close]')) close(); });
+  const fromBackdrop = backdropClick(dialog);
+  dialog.addEventListener('click', (e) => { if (fromBackdrop(e) || e.target.closest('[data-sheet-close]')) close(); });
   dialog.showModal();
   return { el: dialog, close, setTitle: (text) => { $('.sheet-head h2', dialog).textContent = text; } };
 }
