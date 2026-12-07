@@ -38,6 +38,7 @@ const quota = (m) => (m.pendingLimit === null ? '不限' : `${m.pendingLimit} �
 const idleDays = (m) => (m.lastSeenAt ? (Date.now() - Date.parse(m.lastSeenAt)) / DAY : Infinity);
 const dateHtml = (value) => `<time data-i18n-date="${esc(value)}">${formatDate(value)}</time>`;
 const timeHtml = (value) => `<time data-i18n-time="${esc(value)}">${formatTime(value)}</time>`;
+const guidedTrial = () => globalThis.SAME_PROMPT_CONFIG?.guidedVoting === true;
 const face = (m) => `<span class="avatar" aria-hidden="true">${avatarFace(m.avatar, m.nickname)}</span>`;
 function seen(m) {
   const days = idleDays(m);
@@ -66,9 +67,10 @@ function row(m) {
     m.trusted ? '<span class="badge is-accent">可信成员</span>' : ''].join('');
   const { verified, questioned, pending, rejected } = m.works, total = workTotal(m);
   const parts = [`已核验 ${verified}`, questioned && `存疑 ${questioned}`, pending && `待审 ${pending}`, rejected && `拒绝 ${rejected}`].filter(Boolean).map((text) => `<span>${text}</span>`).join(' · ');
+  const profileHref = guidedTrial() ? `#/u/${encodeURIComponent(m.id)}` : '';
   return `<article class="work-row work-managed-row member-row">
-    ${face(m)}<div class="work-main">
-      <h3><span data-i18n-ignore>${esc(m.nickname)}</span><small data-i18n-ignore>@${esc(m.name)}</small>${tags}</h3>
+    ${profileHref ? `<a class="member-face-link" href="${profileHref}" aria-label="查看 ${esc(m.nickname)} 的主页">${face(m)}</a>` : face(m)}<div class="work-main">
+      <h3>${profileHref ? `<a class="author-inline-link" href="${profileHref}" data-i18n-ignore>${esc(m.nickname)}</a>` : `<span data-i18n-ignore>${esc(m.nickname)}</span>`}<small data-i18n-ignore>@${esc(m.name)}</small>${tags}</h3>
       <p class="work-meta"><span>注册于</span> ${dateHtml(m.createdAt)} · <span>${seen(m)}</span> · <span>${m.emailVerified ? '已绑定邮箱' : '未绑定邮箱'}</span></p>
       <p class="work-state"><span><small>等级</small>${icon(level(m) < 2 ? 'user' : 'shield')}${levelBadge(level(m))}</span>${level(m) < 2 ? `<span${m.exam?.attempts ? '' : ' class="is-muted"'}><small>考试</small>${examLine(m)}</span>` : ''}<span${questioned ? ' class="is-issue"' : total ? '' : ' class="is-muted"'}><small>投稿</small>${total ? `${total} 件<small class="member-parts">${parts}</small>` : '0'}</span><span${m.questions ? '' : ' class="is-muted"'}><small>题目</small>${m.questions}</span><span${m.votes ? '' : ' class="is-muted"'}><small>计票</small>${m.votes}</span><span><small>待审额度</small>${quota(m)}</span></p>
     </div><div class="work-side"><button class="btn sm" type="button" data-manage-member="${esc(m.id)}">管理</button></div>
@@ -118,7 +120,7 @@ export function openMember(m, { audit = [], onSaved }) {
           ${level(m) < 2 ? `<div><dt>资格考试</dt><dd>${m.exam?.passedAt ? `通过考试 · ${dateHtml(m.exam.passedAt)}` : examLine(m)}</dd></div>` : ''}
           <div><dt>待审额度</dt><dd>${quota(m)}${level(m) < 2 && !m.trusted ? `<p>可信成员需已核验满 3 件且近 90 天无存疑（现在已核验 ${verified} 件）。</p>` : ''}</dd></div>
         </dl>
-        <div class="actions"><a class="btn sm" data-sheet-close href="#/review/works?${encodeURIComponent(new URLSearchParams({ q: m.nickname }))}">在全部作品中查看${icon('right')}</a></div>
+        <div class="actions">${guidedTrial() ? `<a class="btn sm" data-sheet-close href="#/u/${encodeURIComponent(m.id)}">查看 TA 的主页${icon('right')}</a>` : `<a class="btn sm" data-sheet-close href="#/review/works?${encodeURIComponent(new URLSearchParams({ q: m.nickname }))}">在全部作品中查看${icon('right')}</a>`}</div>
         <details><summary>等级记录 · ${log.length}</summary>
           ${log.length ? `<ol class="audit">${log.map((entry) => `<li>${timeHtml(entry.at)}<span class="audit-actor" data-i18n-ignore>${esc(entry.actor)}</span><b>调整等级</b><span data-i18n-ignore>${esc(entry.detail)}</span></li>`).join('')}</ol>` : '<p class="muted">最近的审核记录里没有等级调整。</p>'}
         </details>

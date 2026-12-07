@@ -1283,6 +1283,25 @@ const changelog = Object.fromEntries(`
 已复制链接|Link copied
 复制失败，请从地址栏复制|Could not copy. Copy the link from the address bar.
 这条更新不存在或已撤下|This update does not exist or has been withdrawn.
+用户主页|Profile
+找不到用户|User not found
+找不到这位用户|User not found
+该用户不存在，或主页地址有误。|This user does not exist or the profile URL is invalid.
+成员管理|Member management
+仅高级管理员可见 · 调整等级即时生效并记入审核记录|Senior admins only · Role changes take effect immediately and are logged
+管理等级|Manage role
+投稿概览|Submissions
+查看 TA 的主页|View profile
+搜索作品、模型或题目|Search works, models or questions
+搜索题目|Search questions
+还没有作品|No works yet
+这位用户还没有公开作品。|This user has no public works yet.
+这位用户还没有公开题目。|This user has no public questions yet.
+共 {value} 件作品|{value} works
+共 {value} 道题目|{value} questions
+查看 {value} 的主页|View {value}'s profile
+用户主页加载超时，请重试。|Profile loading timed out. Try again.
+用户主页参数无效|Invalid profile query parameters
 `.trim().split('\n').map((line) => line.split('|')));
 
 export default { ...phrases, ...legal, ...dynamic, ...errors, ...changelog };
