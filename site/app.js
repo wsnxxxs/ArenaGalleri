@@ -566,6 +566,17 @@ const hostedTask = (t) => ({ ...t, results: t.results.filter(hosted) });
 // Account-owned works and questions keep their author's name.
 const authorName = (item) => (bySite(item) ? DATA.title : item.author.name ?? '已注销的用户');
 const authorAvatar = (item) => (bySite(item) ? LOGO : avatarFace(item.author.avatar, item.author.name ?? ''));
+const authorHref = (item) => (guidedTrial() && !bySite(item) && item?.author?.id ? `#/u/${encodeURIComponent(item.author.id)}` : '');
+function authorEntryHtml(item, { className = '', avatarClass = 'author-avatar' } = {}) {
+  const name = authorName(item);
+  const href = authorHref(item);
+  const face = `<span class="avatar ${avatarClass}${bySite(item) ? ' is-site' : ''}" aria-hidden="true">${authorAvatar(item)}</span>`;
+  const text = `<span class="author-entry-name" data-i18n-ignore>${esc(name)}</span>`;
+  if (href) {
+    return `<a class="author-entry ${className}" href="${href}" aria-label="查看 ${esc(name)} 的主页" title="${esc(name)}">${face}${text}</a>`;
+  }
+  return `<span class="author-entry is-static ${className}" title="发布者：${esc(name)}">${face}${text}</span>`;
+}
 const workKey = (t, r) => `${t.id}/${r.id}`;
 const interactive = (r) => r.status !== 'questioned';
 // Whether a work has a gallery page: the public catalog holds exactly the works the gallery shows,
@@ -869,7 +880,9 @@ function renderLibrary(scopes = [], fresh = true) {
       ${taskSolveCornerHtml(t)}
       <div class="task-body">
         <div class="question-byline"><ul class="tag-line"><li class="tag-recommendation" data-question-reason hidden></li>${tagLine(t)}</ul>
-          <span class="avatar question-avatar${bySite(t) ? ' is-site' : ''}" role="img" aria-label="发布者：${esc(authorName(t))}" title="发布者：${esc(authorName(t))}">${authorAvatar(t)}</span>
+          ${guidedTrial()
+            ? authorEntryHtml(t, { className: 'question-author', avatarClass: 'question-avatar' })
+            : `<span class="avatar question-avatar${bySite(t) ? ' is-site' : ''}" role="img" aria-label="发布者：${esc(authorName(t))}" title="发布者：${esc(authorName(t))}">${authorAvatar(t)}</span>`}
         </div>
         <h3><a href="${taskHref(t)}"><span data-i18n-ignore>${esc(t.title)}</span></a></h3>
         <p class="summary"><span data-i18n-ignore>${esc(t.summary)}</span></p>
@@ -892,7 +905,9 @@ function renderLibrary(scopes = [], fresh = true) {
       ${taskSolveCornerHtml(t)}
       <div class="task-body">
         <div class="question-byline"><ul class="tag-line"><li class="tag-recommendation" data-question-reason hidden></li>${tagLine(t)}</ul>
-          <span class="avatar question-avatar${bySite(t) ? ' is-site' : ''}" role="img" aria-label="发布者：${esc(authorName(t))}" title="发布者：${esc(authorName(t))}">${authorAvatar(t)}</span>
+          ${guidedTrial()
+            ? authorEntryHtml(t, { className: 'question-author', avatarClass: 'question-avatar' })
+            : `<span class="avatar question-avatar${bySite(t) ? ' is-site' : ''}" role="img" aria-label="发布者：${esc(authorName(t))}" title="发布者：${esc(authorName(t))}">${authorAvatar(t)}</span>`}
         </div>
         <h3><a href="${taskHref(t)}">${taskCuratedStarHtml(t)}<span data-i18n-ignore>${esc(t.title)}</span></a></h3>
         <p class="summary"><span data-i18n-ignore>${esc(t.summary)}</span></p>
@@ -1520,7 +1535,7 @@ function resultCard(t, r, coverWork) {
       <p class="result-model">${brandMark(m, 'brand-mark sm')}<b><span data-i18n-ignore>${esc(m.name)}</span></b>${resultBadges(r)}${aiJudged(t) ? aiScoreBadge(r) : ''}${platform.featured?.[t.id]?.models?.[modelKey(r)] === r.id ? '<span class="badge featured-badge" title="盲评票选出的代表作">代表作</span>' : ''}${statusBadge(r.status, { reason: r.reason })}</p>
       ${lead ? `<p class="lead-why">${t.cover === coverWork.id ? '管理员指定的本题封面' : platform.featured?.[t.id]?.cover === coverWork.id ? '盲评票选的代表作' : '本题封面作品 · 盲评票数足够后改由票选决定'}</p>` : ''}
       <h3><a href="${viewHref(t, r.id)}"><span data-i18n-ignore>${esc(r.title)}</span>${icon('arrow')}</a></h3>
-      <p class="result-by"><span data-i18n-ignore>${esc(authorName(r))}</span> <span>发布</span>${sourceLine(r) || r.tool ? ` · ${sourceLine(r) ? sourceHtml(r) : `<span data-i18n-ignore>${esc(r.tool)}</span>`}` : ''}${r.addedAt ? ` · <span data-i18n-date="${esc(r.addedAt)}">${formatDate(r.addedAt)}</span>` : ''}</p>${cardUsage(r)}
+      <p class="result-by">${guidedTrial() ? authorEntryHtml(r, { className: 'result-author', avatarClass: 'result-avatar' }) : `<span data-i18n-ignore>${esc(authorName(r))}</span>`} <span>发布</span>${sourceLine(r) || r.tool ? ` · ${sourceLine(r) ? sourceHtml(r) : `<span data-i18n-ignore>${esc(r.tool)}</span>`}` : ''}${r.addedAt ? ` · <span data-i18n-date="${esc(r.addedAt)}">${formatDate(r.addedAt)}</span>` : ''}</p>${cardUsage(r)}
       ${r.status === 'questioned' && r.reason ? `<p data-i18n-ignore class="result-reason">${icon('alert')}<span>${esc(r.reason)}</span></p>` : ''}
       <div class="result-foot">
         ${r.gallery.length ? `<button class="text-action" data-gallery="${esc(r.id)}">${icon('image')}截图 ${r.gallery.length}</button>` : ''}
@@ -1664,7 +1679,7 @@ function renderTask(t) {
     <aside class="app-sidebar">
       <h1${titleWidth(t.title) > 9 ? ' class="is-long"' : ''}><span data-i18n-ignore>${esc(t.title)}</span></h1>
       <p class="side-intro"><span data-i18n-ignore>${esc(t.summary)}</span></p>
-      <p class="side-byline"><span data-i18n-ignore>${esc(authorName(t))}</span> <span>发起</span>${t.date ? ` · <span data-i18n-date="${esc(t.date)}">${formatDate(t.date)}</span>` : ''}</p>
+      <p class="side-byline">${guidedTrial() ? authorEntryHtml(t, { className: 'side-author', avatarClass: 'side-author-avatar' }) : `<span data-i18n-ignore>${esc(authorName(t))}</span>`} <span>发起</span>${t.date ? ` · <span data-i18n-date="${esc(t.date)}">${formatDate(t.date)}</span>` : ''}</p>
       <ul class="tags side-tags">${t.category ? `<li class="tag-kind">${esc(categoryLabel(t.category))}</li>` : ''}${subcategoryOf(t) ? `<li class="tag-sub"><a href="${LIBRARY.href}/${encodeURIComponent(t.category)}/${encodeURIComponent(subcategoryOf(t))}">${esc(subcategoryOf(t))}</a></li>` : ''}${domainsOf(t).map((d) => `<li><a href="${LIBRARY.href}/${encodeURIComponent(d)}">${esc(d)}</a></li>`).join('')}</ul>
       ${taskSolveSidebarHtml(t)}${taskCuratedSidebarHtml(t)}
       <nav class="side-nav task-nav" aria-label="本页">
@@ -2284,7 +2299,7 @@ function workFacts(r) {
     ${switches.length ? `<div class="actions">${switches.map((action) => `<button class="btn sm" data-face="${action}">${VIEWER_FACES[action][0]}</button>`).join('')}</div>` : ''}
     ${r.reason ? `<p data-i18n-ignore class="guide-reason">${esc(r.reason)}</p>` : ''}
     <dl class="facts">
-      <div><dt>发布</dt><dd><span data-i18n-ignore>${esc(authorName(r))}</span>${r.addedAt ? ` · <span data-i18n-date="${esc(r.addedAt)}">${formatDate(r.addedAt)}</span>` : ''}</dd></div>
+      <div><dt>发布</dt><dd class="fact-author-line">${guidedTrial() ? authorEntryHtml(r, { className: 'result-author', avatarClass: 'result-avatar' }) : `<span data-i18n-ignore>${esc(authorName(r))}</span>`}${r.addedAt ? ` · <span data-i18n-date="${esc(r.addedAt)}">${formatDate(r.addedAt)}</span>` : ''}</dd></div>
       ${sourceFacts(r)}
       ${r.artifact ? artifactRow(r, formatBytes) : r.files ? `<div><dt>文件</dt><dd>${r.files} 个 · ${formatBytes(r.bytes)}</dd></div>` : ''}
     </dl>
@@ -2677,9 +2692,9 @@ function notFound(msg) {
 
 // Platform pages live in their own modules and need the server; task ids never use these names.
 // dimensions is the guided trial's staff chart and exists only in GUIDED_VOTING builds (see guidedTrial).
-const PLATFORM_PAGES = { arena: './arena.js', leaderboard: './leaderboard.js', changelog: './changelog.js', team: './team.js', new: './publish.js', exam: './exam.js', submit: './submit.js', me: './account.js', review: './account.js', dimensions: './dimensions.js' };
-const PAGE_TITLES = { arena: '盲评', leaderboard: '榜单', changelog: '更新日志', team: '开发者团队', new: '发起题目', exam: '资格考试', submit: '上传作品', me: '个人中心', review: '审核', dimensions: '维度图' };
-const PAGE_SECTIONS = { arena: 'arena', leaderboard: 'leaderboard', changelog: '', team: '', new: 'new', exam: 'new', submit: 'questions', me: 'me', review: 'me', dimensions: 'arena' };
+const PLATFORM_PAGES = { arena: './arena.js', leaderboard: './leaderboard.js', changelog: './changelog.js', team: './team.js', new: './publish.js', exam: './exam.js', submit: './submit.js', me: './account.js', u: './account.js', review: './account.js', dimensions: './dimensions.js' };
+const PAGE_TITLES = { arena: '盲评', leaderboard: '榜单', changelog: '更新日志', team: '开发者团队', new: '发起题目', exam: '资格考试', submit: '上传作品', me: '个人中心', u: '用户主页', review: '审核', dimensions: '维度图' };
+const PAGE_SECTIONS = { arena: 'arena', leaderboard: 'leaderboard', changelog: '', team: '', new: 'new', exam: 'new', submit: 'questions', me: 'me', u: '', review: 'me', dimensions: 'arena' };
 const guidedTrial = () => globalThis.SAME_PROMPT_CONFIG?.guidedVoting === true;
 // The closed-book 后端 section belongs to the guided trial build only.
 const libraryCategories = () => CATEGORIES.filter((c) => c.judging !== 'benchmark' || guidedTrial()).map((c) => c.name);
@@ -2993,7 +3008,7 @@ async function show(version, visit, scrollBack) {
   if (version !== routeVersion) return;
   const parts = routeParts(location.hash);
   const [taskId, a, vs, b] = parts ?? [];
-  const platformPage = Object.hasOwn(PLATFORM_PAGES, taskId ?? '') && (taskId !== 'dimensions' || guidedTrial()) ? taskId : null;
+  const platformPage = Object.hasOwn(PLATFORM_PAGES, taskId ?? '') && (!['dimensions', 'u'].includes(taskId) || guidedTrial()) ? taskId : null;
   const t = platformPage ? null : DATA.tasks.find((x) => x.id === taskId);
   const inExhibition = t && hasExhibition(t) && (a === 'exhibition' || a === 'sandtable');
   // #/<task>/usage and #/<task>/cost open the task page on its usage view (unless a work has that id).
@@ -3002,7 +3017,8 @@ async function show(version, visit, scrollBack) {
   // Home counts come from the public catalog. Authoring, legal and exam pages use their
   // own session/data reads; fetch shared reactions and pools only where they are shown.
   const accountActivity = taskId === 'me' ? a === 'works'
-    : taskId === 'review' && !['members', 'log'].includes(a);
+    : taskId === 'u' ? vs === 'works'
+      : taskId === 'review' && !['members', 'log'].includes(a);
   void setActivityNeeded(Boolean(parts && (['questions', 'arena', 'leaderboard'].includes(taskId) || accountActivity || (t && !inExhibition))));
   const ids = inViewer ? [a, vs === 'vs' ? b : null].filter(Boolean) : [];
   const works = ids.filter((id, i) => t.results.some((r) => r.id === id) && ids.indexOf(id) === i);
@@ -3031,7 +3047,7 @@ async function show(version, visit, scrollBack) {
         try {
           const module = await import(PLATFORM_PAGES[platformPage]);
           if (version !== routeVersion) return;
-          page = module.mount(root, { ...context(), route: platformPage, param: a ?? null });
+          page = module.mount(root, { ...context(), route: platformPage, param: a ?? null, subparam: vs ?? null });
         } catch (error) {
           if (version !== routeVersion) return;
           root.innerHTML = `${header()}<main class="page wrap empty-page"></main>`;

@@ -2,7 +2,7 @@ import { setPageTitle } from './i18n.js';
 // Personal center (#/me), and the admin review queue (#/review[/<tab>]).
 import { $, $$, brandMark, esc, formatBytes, formatDate, formatTime, icon, img } from './ui.js';
 import { memberChips, memberList, memberResults, membersState, openMember } from './member-management.js';
-import { accountVersion, api, apiRemembered, arenaText, autoRejected, avatarFace, byStaff, canDecide, levelBadge, levelOf, confirmDialog, injected, isSenior, isStaff, moderationBadge, openBindEmail, openDialog, platform, QUESTION_LABELS, recall, refreshPlatform, requireUser, reviewCount, reviewVerdict, riskLabels, ROLE_LABELS, setFaces, statusBadge, toast, updateRememberedReviewWork } from './platform.js';
+import { accountVersion, api, apiRemembered, arenaText, autoRejected, avatarFace, byStaff, canDecide, levelBadge, levelOf, levelText, confirmDialog, injected, isSenior, isStaff, moderationBadge, openBindEmail, openDialog, platform, QUESTION_LABELS, recall, refreshPlatform, requireUser, reviewCount, reviewVerdict, riskLabels, ROLE_LABELS, setFaces, statusBadge, toast, updateRememberedReviewWork } from './platform.js';
 import { effortOptions, onWorkFieldChange, readWorkFields, workFieldsHtml } from './work-fields.js';
 import { openWorkManagement } from './work-management.js';
 import { CATEGORIES, TEMPLATE_LABELS, benchmarkTask, categoryLabel, categoryOf, domainsOf, matchesQuery, subcategoriesOf, subcategoryOf } from './categories.js';
@@ -26,14 +26,22 @@ const DONE_FILTERS = { all: '全部', public: '已公开', noarena: '不进盲�
 // Addresses that open the decided list on one filter, including the old decided tabs.
 const FILTER_TABS = { verified: 'public', off: 'off', questioned: 'questioned', rejected: 'rejected', noarena: 'noarena', machine: 'machine', injection: 'injection' };
 const ME_TABS = { overview: '概览', works: '我的作品', questions: '我的题目' };
+const PROFILE_TABS = { overview: '概览', works: '作品', questions: '题目' };
+const PROFILE_PAGE_SIZE = 30;
+const PUBLIC_WORK_FILTERS = { all: '全部', verified: '已验证', unverified: '未验证', questioned: '存疑' };
+const PROFILE_QUESTION_FILTERS = { all: '全部', public: '已公开', waiting: '待审核', rejected: '已拒绝' };
 const ACCOUNT = { title: '个人中心', description: '每一道提问，每一份解答，都是你的创作足迹。' };
+const guidedTrial = () => globalThis.SAME_PROMPT_CONFIG?.guidedVoting === true;
 const accountKey = () => `${accountVersion()}:${platform.user?.id ?? ''}:${platform.user?.role ?? ''}`;
 const ACTIONS = { submit: '提交作品', verified: '通过核验', questioned: '标记存疑', unverified: '退回未验证', delete: '下架作品', 'delete-followup': '下架后处理',
   'question-create': '发起题目', 'question-review': '审核题目', 'question-edit': '编辑题目', 'question-resubmit': '重新提交题目', 'question-delete': '删除题目',
   'content-review': '内容审核', 'content-retry': '重新自动审核', meta: '编辑信息', 'face-settings': '调整展示设置', role: '调整角色' };
 
 export function mount(root, ctx) {
-  return ctx.route === 'review' ? review(root, ctx) : mine(root, ctx);
+  if (ctx.route === 'review') return review(root, ctx);
+  if (ctx.route === 'u') return userProfile(root, ctx, { userId: ctx.param, tab: ctx.subparam });
+  if (guidedTrial() && platform.user) return userProfile(root, ctx, { userId: platform.user.id, tab: ctx.param, fromMe: true });
+  return mine(root, ctx);
 }
 
 // Every personal-center page keeps this sidebar; the review queue is one of its views.
@@ -160,7 +168,14 @@ const faceButton = (w, action, primary = false) => `<button class="btn sm${prima
 const pickBox = (id, title, picked) => `<label class="row-pick"><input type="checkbox" data-pick="${esc(id)}"${picked ? ' checked' : ''} aria-label="选择「${esc(title)}」"></label>`;
 // Who published a work or question, for staff: members by name, staff by name and role.
 const publisher = (ctx, item) => (byStaff(item) ? `${item.author?.name ?? ctx.DATA.title} · ${ROLE_LABELS[item.author?.role ?? 'admin']}` : item.author.name ?? '已注销的用户');
-const publisherHtml = (ctx, item) => `<span data-i18n-ignore>${esc(item.author?.name ?? (byStaff(item) ? ctx.DATA.title : ''))}</span>${byStaff(item) ? ` · <span>${ROLE_LABELS[item.author?.role ?? 'admin']}</span>` : item.author?.name ? '' : '<span>已注销的用户</span>'}`;
+const publisherHtml = (ctx, item) => {
+  const nameText = item.author?.name ?? (byStaff(item) ? ctx.DATA.title : '');
+  const id = guidedTrial() ? item.author?.id : null;
+  const nameHtml = id && nameText
+    ? `<a class="author-inline-link" href="#/u/${encodeURIComponent(id)}" data-i18n-ignore>${esc(nameText)}</a>`
+    : `<span data-i18n-ignore>${esc(nameText)}</span>`;
+  return `${nameHtml}${byStaff(item) ? ` · <span>${ROLE_LABELS[item.author?.role ?? 'admin']}</span>` : item.author?.name ? '' : '<span>已注销的用户</span>'}`;
+};
 // What the admin does next with a work, by bucket; one primary action per row. A moderator's
 // Both administrator roles may review their own works; only senior admins delete.
 function adminAction(w, bucket) {
@@ -1294,6 +1309,7 @@ function review(root, ctx) {
     }
     if (values.query) params.set('q', values.query);
     if (panel === 'done') params.set('filter', state.filter);
+    if (panel !== 'members' && globalThis.SAME_PROMPT_CONFIG?.guidedVoting === true) params.set('guided', '1');
     return `${panel === 'members' ? 'admin/users' : 'review'}?${params}`;
   }
   const known = isStaff() ? recall(listPath()) : null;
@@ -1949,4 +1965,613 @@ function review(root, ctx) {
       return load(false, true, false, reason === 'review');
     },
     destroy() { rememberPreferences(); active = false; cancelLoad(); clearTimeout(searchTimer); root.onclick = null; root.onchange = null; root.oninput = null; } };
+}
+
+// Unified user profile (#/u/<id>[/<tab>]) and fused personal center (#/me[/<tab>]) in guided-trial.
+function profileNav(ctx, userId, isSelf, current, counts) {
+  const base = `#/u/${encodeURIComponent(userId)}`;
+  return ctx.sideNav(isSelf ? '个人中心' : '用户主页', [
+    [base, 'user', PROFILE_TABS.overview, current === 'overview'],
+    [`${base}/works`, 'grid', isSelf ? ME_TABS.works : PROFILE_TABS.works, current === 'works', counts?.works || undefined],
+    [`${base}/questions`, 'text', isSelf ? ME_TABS.questions : PROFILE_TABS.questions, current === 'questions', counts?.questions || undefined],
+    ...(isSelf && isStaff() ? [['#/review', 'shield', '审核', false, reviewCount() || undefined]] : []),
+    ...(!isSelf && isSenior() ? [['#/review/members', 'shield', '全部成员', false]] : []),
+  ]);
+}
+
+function publicLevelLine(u) {
+  const level = u.level ?? levelOf(u);
+  const since = u.levelSince ? `<time data-i18n-date="${esc(u.levelSince)}">${esc(formatDate(u.levelSince))}</time>` : '';
+  const badge = `<span class="sr">等级 ${level}</span>${levelBadge(level)}`;
+  const trusted = u.trusted ? ' <span class="badge is-accent">可信成员</span>' : '';
+  if (level === 1) {
+    const how = u.levelSource === 'exam' ? '<span>通过资格考试</span>' : u.levelSource === 'admin' ? '<span>由管理员设为 Lv1</span>' : '';
+    return `<p class="profile-level">${badge}${trusted}${how ? ` · ${since ? `${since} ` : ''}${how}` : ''}</p>`;
+  }
+  return `<p class="profile-level">${badge}${trusted}</p>`;
+}
+
+function adminMemberSummary(m) {
+  const { verified = 0, questioned = 0, pending = 0, rejected = 0 } = m.works ?? {};
+  const total = verified + questioned + pending + rejected;
+  const parts = [`已核验 ${verified}`, questioned && `存疑 ${questioned}`, pending && `待审 ${pending}`, rejected && `拒绝 ${rejected}`].filter(Boolean).join(' · ');
+  const examLine = m.exam?.passedAt ? `通过考试 · ${dateHtml(m.exam.passedAt)}`
+    : m.exam?.attempts ? `${m.exam.attempts} 次 · 最高 ${m.exam.bestCorrect}/${m.exam.questionCount}` : '未参加';
+  const quota = m.pendingLimit === null ? '不限' : `${m.pendingLimit} 件${m.trusted ? ' · 可信成员' : ''}`;
+  return `<section class="profile-bindings profile-admin-card" aria-labelledby="admin-member-title">
+    <div class="profile-section-head">
+      <div><h2 id="admin-member-title">成员管理</h2><p>仅高级管理员可见 · 调整等级即时生效并记入审核记录</p></div>
+    </div>
+    <dl class="facts profile-admin-facts">
+      <div><dt>登录账号</dt><dd data-i18n-ignore>@${esc(m.name)}${m.fixed ? ' · <span>服务器固定</span>' : ''}</dd></div>
+      <div><dt>邮箱</dt><dd>${m.email ? `<span data-i18n-ignore>${esc(m.email)}</span> · <span>${m.emailVerified ? '已验证' : '未验证'}</span>` : '未绑定'}</dd></div>
+      <div><dt>最近活跃</dt><dd>${m.lastSeenAt ? timeHtml(m.lastSeenAt) : '暂无活跃记录'}</dd></div>
+      <div><dt>投稿概览</dt><dd>${total} 件${parts ? ` · <span>${parts}</span>` : ''}</dd></div>
+      ${(m.level ?? 0) < 2 ? `<div><dt>资格考试</dt><dd>${examLine}</dd></div>` : ''}
+      <div><dt>待审额度</dt><dd>${quota}</dd></div>
+    </dl>
+  </section>`;
+}
+
+function profileStaffAction(w, bucket) {
+  const id = esc(pickId(w));
+  const manage = `<button class="btn sm" type="button" data-manage-work="${id}">管理</button>`;
+  if (!canDecide(w)) return manage;
+  const arena = w.arena?.state === 'in_pool' ? faceButton(w, 'arena-off') : w.arena?.state === 'off' ? faceButton(w, 'arena-on', true) : '';
+  const extra = {
+    content: `<button class="btn sm primary" type="button" data-content="${id}">审核内容</button>`,
+    auto: `<button class="btn sm" type="button" data-content="${id}">人工审核</button>`,
+    rejected: `${w.moderation?.status === 'rejected' ? `<button class="btn sm" type="button" data-content="${id}">重新审核内容</button>` : ''}`,
+    unverified: `<button class="btn sm primary" type="button" data-review="${id}">核验</button>`,
+    verified: arena,
+    off: faceButton(w, 'restore', true),
+    questioned: `<button class="btn sm" type="button" data-review="${id}">重新核验</button>`,
+  }[bucket] ?? '';
+  return `${manage}${extra}`;
+}
+
+function profileWorkRow(ctx, w, { staff = false, questions = [] } = {}) {
+  const task = ctx.DATA.tasks.find((t) => t.id === w.task) ?? questions.find((q) => q.id === w.task);
+  const model = ctx.modelOf({ model: w.model, modelName: w.modelName, vendor: w.vendor });
+  const inGallery = ctx.inGallery(w.task, w.id);
+  const href = inGallery ? `#/${esc(w.task)}/${esc(w.id)}` : (w.scene ? esc(w.scene) : '');
+  const variant = task?.promptVariants?.find((v) => v.id === w.promptVariant);
+  const bucket = staff ? (w.bucket ?? reviewBucket(ctx, w, questions)) : null;
+  const taskLink = ctx.DATA.tasks.some((t) => t.id === w.task)
+    ? `<a class="author-inline-link" href="#/${esc(w.task)}" data-i18n-ignore>${esc(task?.title ?? w.task)}</a>`
+    : `<span data-i18n-ignore>${esc(task?.title ?? w.task)}</span>`;
+  return `<article class="work-row" data-status="${esc(w.status)}">
+    ${thumb(ctx, w, { link: inGallery })}
+    <div class="work-main">
+      <p class="result-model">${brandMark(model, 'brand-mark sm')}<b data-i18n-ignore>${esc(w.modelName)}</b>${w.effort ? `<span class="badge" data-i18n-ignore>${esc(w.effort)}</span>` : ''}${staff ? moderationBadge(w.moderation, HELD.work[w.moderation?.status]) : ''}${statusBadge(w.status, { always: true, reason: w.reason })}</p>
+      <h3>${href ? `<a href="${href}"${inGallery ? '' : ' target="_blank" rel="noopener"'} data-i18n-ignore>${esc(w.title)}</a>` : `<span data-i18n-ignore>${esc(w.title)}</span>`}</h3>
+      <p class="work-meta">${taskLink}${variant ? ` · <span data-i18n-ignore>${esc(variant.label)}</span>` : ''}${ctx.sourceLine(w) ? ` · ${sourceHtml(ctx, w)}` : w.tool ? ` · 作者原始声明：<span data-i18n-ignore>${esc(w.tool)}</span>` : ''}${w.addedAt ? ` · ${dateHtml(w.addedAt)}` : ''}</p>
+      ${staff ? `${contentNote(w) || (bucket === 'rejected' ? `<p class="result-reason">${icon('alert')}<span>所属题目未通过审核，作品不会公开。</span></p>` : '')}
+        ${['verified', 'off'].includes(bucket) ? `<p class="result-reason">${icon(bucket === 'off' ? 'alert' : 'check')}<span>${doneHtml(w)}</span></p>` : ''}` : ''}
+      ${w.reason ? `<p class="result-reason">${icon('alert')}<span data-i18n-ignore>${esc(w.reason)}</span></p>` : ''}
+    </div>
+    <div class="work-side">
+      ${reactionSummary(w)}
+      ${staff ? `<div class="actions">${profileStaffAction(w, bucket)}</div>` : ''}
+    </div>
+  </article>`;
+}
+
+function profileQuestionRow(ctx, q, { canManage = false } = {}) {
+  const shown = questionShown(q), waiting = questionWaiting(q);
+  const worksCount = q.works ?? ctx.DATA.tasks.find((item) => item.id === q.id)?.results.filter(ctx.interactive).length ?? 0;
+  return `<article class="submission-question${canManage ? ' review-question' : ''}">
+    <span class="submission-question-mark" aria-hidden="true">${icon('text')}</span>
+    <div class="submission-question-body">
+      <h3>${shown ? `<a href="#/${esc(q.id)}" data-i18n-ignore>${esc(q.title)}</a>` : `<span data-i18n-ignore>${esc(q.title)}</span>`}${canManage && !shown ? `<span class="status status-${waiting ? 'unverified' : 'questioned'}">${icon(waiting ? 'clock' : 'alert')}${waiting ? '待审核' : '未公开'}</span>` : ''}${shown && q.acceptsUploads === false ? '<span class="badge">不收投稿</span>' : ''}</h3>
+      <p class="summary" data-i18n-ignore>${esc(q.summary)}</p>
+      <p class="work-meta">${[categoryLabel(q.category), subcategoryOf(q), ...(subcategoryOf(q) === 'PDF' ? [TEMPLATE_LABELS.pdf] : []), ...domainsOf(q)].filter(Boolean).map((label) => `<span>${esc(label)}</span>`).join(' · ')}<span>${q.date ? esc(q.date) : ''}${shown || canManage ? `${q.date ? ' · ' : ''}${worksCount} 件作品` : ''}${canManage && q.votes ? ` · ${q.votes} 票` : ''}</span></p>
+      ${canManage && q.moderation?.status === 'rejected' && q.moderation.reason ? `<p class="result-reason">${icon('alert')}<span data-i18n-ignore>${esc(q.moderation.reason)}</span></p>` : ''}
+    </div>
+    <div class="actions">
+      ${canManage ? `<button class="btn sm" type="button" data-q-edit="${esc(q.id)}">编辑</button>
+        ${waiting ? `<button class="btn sm primary" type="button" data-q-decide="approved" data-q="${esc(q.id)}">通过</button><button class="btn sm" type="button" data-q-decide="rejected" data-q="${esc(q.id)}">拒绝</button>`
+          : shown ? `<button class="btn sm" type="button" data-q-decide="rejected" data-q="${esc(q.id)}">撤下</button>`
+            : `<button class="btn sm" type="button" data-q-decide="approved" data-q="${esc(q.id)}">恢复公开</button>`}
+        ${q.votes ? '' : `<button class="icon-btn" type="button" data-q-delete="${esc(q.id)}" title="删除题目" aria-label="删除「${esc(q.title)}」">${icon('trash')}</button>`}`
+        : `${shown ? `<a class="btn sm" href="#/${esc(q.id)}">查看题目${icon('next')}</a>` : ''}`}
+    </div>
+  </article>`;
+}
+
+function userProfile(root, ctx, { userId, tab: rawTab, fromMe = false }) {
+  const tab = Object.hasOwn(PROFILE_TABS, rawTab ?? '') ? rawTab : 'overview';
+  let targetId = fromMe ? (platform.user?.id ?? '') : (userId ?? '');
+  const empty = {
+    user: null, viewer: null, counts: { questions: 0, works: 0 }, votes: 0,
+    activity: null, receivedReactions: null, joinedAt: null, email: undefined,
+    adminMember: null, roleAudit: [],
+    works: null, questions: null, total: 0, scopeTotal: 0, page: 1, pageSize: PROFILE_PAGE_SIZE,
+    filterCounts: {}, error: '', notFound: false,
+  };
+  const state = { owner: accountKey(), editing: false, filter: 'all', selfFilter: 'all', query: '', ...empty };
+  let active = true, request = 0, reading = null, reloadQueued = false, controller = null, searchTimer = null;
+  let detailRequest = 0, detailController = null, openingDetail = '';
+
+  const isSelf = () => Boolean(platform.user && targetId && platform.user.id === targetId);
+  const current = () => active && state.owner === accountKey();
+
+  function cancelDetail() { detailRequest++; detailController?.abort(); detailController = null; openingDetail = ''; }
+
+  function buildPath() {
+    const params = new URLSearchParams({ view: tab });
+    if (tab === 'works' || tab === 'questions') {
+      params.set('page', String(state.page));
+      params.set('pageSize', String(PROFILE_PAGE_SIZE));
+      if (state.filter && state.filter !== 'all') params.set('filter', state.filter);
+      if (state.query) params.set('q', state.query);
+    }
+    return `guided/users/${encodeURIComponent(targetId)}?${params}`;
+  }
+
+  function load(afterWrite = false) {
+    if (reading) {
+      reloadQueued ||= afterWrite;
+      return reading;
+    }
+    const task = read().finally(() => {
+      if (reading !== task) return;
+      reading = null;
+      if (active && reloadQueued) { reloadQueued = false; void load(); }
+    });
+    reading = task;
+    return task;
+  }
+
+  async function read() {
+    clearTimeout(poll);
+    const version = ++request;
+    if (state.owner !== accountKey()) {
+      if (fromMe) targetId = platform.user?.id ?? '';
+      Object.assign(state, { owner: accountKey(), editing: false, filter: 'all', selfFilter: 'all', query: '', ...empty });
+      draw();
+    }
+    if (!targetId) {
+      state.notFound = !fromMe;
+      return draw();
+    }
+    const owner = state.owner;
+    const abort = new AbortController();
+    controller = abort;
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; abort.abort(); }, 15000);
+    const before = JSON.stringify(state);
+    try {
+      const data = await api(buildPath(), { signal: abort.signal });
+      if (!active || version !== request || owner !== accountKey()) return;
+      Object.assign(state, data, { error: '', notFound: false });
+      if (isSelf() && tab === 'overview' && data.email !== undefined) state.email = data.email;
+    } catch (error) {
+      if (!active || version !== request || owner !== accountKey() || (error.name === 'AbortError' && !timedOut)) return;
+      if (error.status === 404) {
+        state.notFound = true;
+        state.error = '';
+      } else {
+        state.error = timedOut ? '用户主页加载超时，请重试。' : error.message;
+      }
+    } finally {
+      clearTimeout(timer);
+      if (controller === abort) controller = null;
+    }
+    if (!state.editing && (state.error || state.notFound || JSON.stringify(state) !== before)) draw();
+    watch();
+  }
+
+  let poll = 0, polls = 0;
+  function watch() {
+    clearTimeout(poll);
+    if (!active || !isSelf() || tab !== 'works' || document.visibilityState === 'hidden' || polls >= 40 || !(state.works ?? []).some((w) => w.moderation?.status === 'pending')) return;
+    poll = setTimeout(async () => {
+      polls++;
+      await load();
+      watch();
+    }, 15000);
+  }
+  const visibility = () => {
+    if (document.visibilityState === 'hidden') clearTimeout(poll);
+    else if (targetId) void load();
+  };
+  document.addEventListener('visibilitychange', visibility);
+
+  const reactionsKey = () => JSON.stringify((state.works ?? []).map((w) => platform.reactions?.counts[`${w.task}/${w.id}`] ?? {}));
+  let drawnReactions = '';
+
+  function paginationHtml() {
+    const pages = Math.max(1, Math.ceil((state.total ?? 0) / (state.pageSize || PROFILE_PAGE_SIZE)));
+    if (pages <= 1) return '';
+    return `<nav class="review-pagination" aria-label="列表分页"><button type="button" class="btn sm" data-profile-page="${state.page - 1}"${state.page <= 1 ? ' disabled' : ''}>上一页</button><span>第 ${state.page} / ${pages} 页 · 共 ${state.total} 项</span><button type="button" class="btn sm" data-profile-page="${state.page + 1}"${state.page >= pages ? ' disabled' : ''}>下一页</button></nav>`;
+  }
+
+  function renderOverview() {
+    const self = isSelf();
+    const u = state.user ?? (self ? { ...platform.user, nickname: platform.user.nickname || platform.user.name } : null);
+    if (!u) return `<p class="muted">${state.error ? '资料暂时未能载入。' : '正在载入用户资料…'}</p>`;
+    const name = u.nickname || u.name || '';
+    const activity = state.activity;
+    const received = state.receivedReactions;
+    const canManageRole = Boolean(state.viewer?.canManageRole && !self && state.adminMember);
+    return `<section class="profile-settings" aria-label="个人资料">
+      ${self && platform.site?.avatars?.length
+        ? `<button class="avatar profile-avatar" type="button" data-edit-avatar aria-label="更换头像" title="更换头像">${avatarFace(u.avatar, name)}<span class="avatar-change" aria-hidden="true">更换</span></button>`
+        : `<span class="avatar profile-avatar" role="img" aria-label="${esc(name)}的头像">${avatarFace(u.avatar, name)}</span>`}
+      <div class="profile-main">
+        ${self && state.editing ? `<form class="profile-form" data-profile-form>
+          <label class="field-label" for="profile-nickname">昵称</label>
+          <div class="profile-name-row"><input class="input" id="profile-nickname" name="nickname" value="${esc(name)}" required maxlength="24" autocomplete="nickname"><button class="btn primary" type="submit">保存</button><button class="btn" type="button" data-edit-cancel>取消</button></div>
+          <p class="form-error" data-profile-error role="alert" hidden></p>
+        </form>` : `<p class="profile-name"><b data-i18n-ignore>${esc(name)}</b>${self ? '<button class="btn sm ghost" type="button" data-edit-name>编辑昵称</button>' : ''}</p>`}
+        <p class="profile-account">${self ? `<span>登录账号</span> <span data-i18n-ignore>${esc(platform.user.name)}</span> · ` : state.adminMember ? `<span data-i18n-ignore>@${esc(state.adminMember.name)}</span> · ` : ''}${state.joinedAt || u.joinedAt ? `<span>加入</span> ${dateHtml(state.joinedAt ?? u.joinedAt)}` : ''}</p>
+        ${self ? levelLine(platform.user) : publicLevelLine(u)}
+      </div>
+      ${self ? '<button class="link profile-logout" type="button" data-logout>退出登录</button>'
+        : canManageRole ? '<button class="btn sm" type="button" data-manage-member>管理等级</button>' : ''}
+    </section>
+    ${self ? `<section class="profile-bindings" aria-labelledby="bindings-title">
+      <div class="profile-section-head"><h2 id="bindings-title">账号绑定</h2><p>注册时绑定，用于找回密码与账号安全验证，可随时更换</p></div>
+      <div class="binding-list">
+        <div class="binding-row"><span class="binding-icon">${icon('mail')}</span><div class="binding-main"><b>邮箱</b><span>${state.email === undefined ? '正在载入…' : state.email ? esc(maskEmail(state.email)) : '未绑定 · 绑定后才能上传和发起题目'}</span></div>
+          <button class="btn sm" type="button" data-bind="email"${state.email === undefined ? ' disabled' : ''}>${state.email ? '更换' : '绑定'}</button></div>
+      </div>
+    </section>` : ''}
+    ${canManageRole ? adminMemberSummary(state.adminMember) : ''}
+    <section class="profile-activity" aria-labelledby="activity-title">
+      <div class="profile-section-head"><h2 id="activity-title">活跃热力图</h2><p>近一年 <b>${activity ? activity.total : '—'}</b> 次参与 · <b>${activity ? activity.activeDays : '—'}</b> 天活跃</p></div>
+      ${activity ? activityCalendar(activity) : `<p class="muted">${state.error ? '活跃记录暂时未能载入。' : '正在载入活跃记录…'}</p>`}
+      <div class="activity-foot"><p>发起题目、提交作品、盲评与送出表情 · 北京时间</p><div class="activity-legend" aria-hidden="true">少${[0, 1, 2, 3, 4].map((level) => `<span class="activity-day" data-level="${level}"></span>`).join('')}多</div></div>
+    </section>
+    <section class="profile-reactions" aria-labelledby="received-title">
+      <div><h2 id="received-title">获得的表情</h2><p>作品收到了 <b>${received ? received.total : '—'}</b> 个回应</p></div>
+      <div class="received-emojis">${platform.site.emojis.map((emoji) => `<div class="received-emoji" title="${stickerName(emoji)}">${sticker(emoji)}<b>${received ? received.counts[emoji] ?? 0 : '—'}</b></div>`).join('')}</div>
+    </section>`;
+  }
+
+  function renderWorks() {
+    if (state.works === null) return `<section class="submission-section"><p class="muted">${state.error ? '作品暂时未能载入。' : '正在载入作品…'}</p></section>`;
+    const self = isSelf();
+    const staffManage = Boolean(state.viewer?.canManageWorks);
+    const works = state.works ?? [];
+    const questions = state.questions ?? [];
+
+    // Self non-staff keeps the full author progress stage view from #/me/works.
+    if (self && !staffManage) {
+      const quota = uploadQuota(works);
+      if (!works.length) {
+        return `<section class="submission-section"><div class="submission-empty"><b>还没有上传作品</b><p>选一道题，上传你让模型生成的答案。</p>${uploadButton(quota)}</div></section>`;
+      }
+      const rows = works.map((w) => ({ w, group: authorStage(w, questions).group }));
+      const counts = Object.fromEntries(Object.keys(AUTHOR_GROUPS).map((g) => [g, rows.filter((r) => r.group === g).length]));
+      if (state.selfFilter !== 'all' && !counts[state.selfFilter]) state.selfFilter = 'all';
+      const chip = (key, label, n) => `<button class="chip" type="button" data-self-work-filter="${key}" aria-pressed="${state.selfFilter === key}">${label}<span>${n}</span></button>`;
+      return `<section class="submission-section">
+        <div class="chips work-filters">${chip('all', '全部', works.length)}${Object.entries(AUTHOR_GROUPS).filter(([g]) => counts[g]).map(([g, label]) => chip(g, label, counts[g])).join('')}</div>
+        ${quota.full ? `<p class="quota-note">${icon('clock')}<span>${esc(quota.hint)}</span></p>` : ''}
+        <div class="work-list">${rows.filter((r) => state.selfFilter === 'all' || r.group === state.selfFilter).map((r) => workRow(ctx, r.w, { questions })).join('')}</div>
+      </section>`;
+    }
+
+    const filters = staffManage ? WORK_FILTERS : PUBLIC_WORK_FILTERS;
+    const showTools = state.scopeTotal > 0 || Boolean(state.query) || state.filter !== 'all';
+    const chips = Object.entries(filters)
+      .filter(([key]) => key === 'all' || key === state.filter || (state.filterCounts?.[key] ?? 0) > 0)
+      .map(([key, label]) => `<button class="chip" type="button" data-profile-filter="${key}" aria-pressed="${state.filter === key}">${label}<span>${state.filterCounts?.[key] ?? 0}</span></button>`).join('');
+    const list = works.length
+      ? `<div class="work-list">${works.map((w) => profileWorkRow(ctx, w, { staff: staffManage, questions })).join('')}</div>${paginationHtml()}`
+      : state.query || state.filter !== 'all'
+        ? '<div class="board-empty"><p class="board-empty-title">没有匹配的作品</p><button class="btn sm" type="button" data-profile-reset>清除筛选</button></div>'
+        : `<div class="submission-empty"><b>还没有作品</b><p>${self ? '选一道题，上传你让模型生成的答案。' : '这位用户还没有公开作品。'}</p>${self ? uploadButton(uploadQuota(works)) : ''}</div>`;
+    return `<section class="submission-section">
+      ${showTools ? `<div class="profile-list-tools">
+        <label class="collection-search">${icon('search')}<input type="search" data-profile-search aria-label="搜索作品、模型或题目" placeholder="搜索作品、模型或题目" value="${esc(state.query)}"></label>
+      </div><div class="chips work-filters">${chips}</div>` : ''}
+      ${list}
+    </section>`;
+  }
+
+  function renderQuestions() {
+    if (state.questions === null) return `<section class="submission-section"><p class="muted">${state.error ? '题目暂时未能载入。' : '正在载入题目…'}</p></section>`;
+    const self = isSelf();
+    const canManage = Boolean(state.viewer?.canManageQuestions);
+    const list = state.questions ?? [];
+
+    if (self && !canManage) {
+      return `<section class="submission-section">${list.length
+        ? `<div class="submission-questions">${list.map((q) => questionRow(ctx, q)).join('')}</div>`
+        : '<div class="submission-empty"><b>还没有发起题目</b><p>写下同一份提示词，邀请不同模型给出答案。</p><a class="btn sm" href="#/new">发起题目</a></div>'}</section>`;
+    }
+
+    const showTools = canManage && (state.scopeTotal > 0 || Boolean(state.query) || state.filter !== 'all');
+    const chips = canManage ? Object.entries(PROFILE_QUESTION_FILTERS)
+      .filter(([key]) => key === 'all' || key === state.filter || (state.filterCounts?.[key] ?? 0) > 0)
+      .map(([key, label]) => `<button class="chip" type="button" data-profile-filter="${key}" aria-pressed="${state.filter === key}">${label}<span>${state.filterCounts?.[key] ?? 0}</span></button>`).join('') : '';
+    const rows = list.length
+      ? `<div class="submission-questions">${list.map((q) => profileQuestionRow(ctx, q, { canManage })).join('')}</div>${paginationHtml()}`
+      : state.query || state.filter !== 'all'
+        ? '<div class="board-empty"><p class="board-empty-title">没有匹配的题目</p><button class="btn sm" type="button" data-profile-reset>清除筛选</button></div>'
+        : `<div class="submission-empty"><b>还没有发起题目</b><p>${self ? '写下同一份提示词，邀请不同模型给出答案。' : '这位用户还没有公开题目。'}</p>${self ? '<a class="btn sm" href="#/new">发起题目</a>' : ''}</div>`;
+    return `<section class="submission-section">
+      ${showTools ? `<div class="profile-list-tools">
+        <label class="collection-search">${icon('search')}<input type="search" data-profile-search aria-label="搜索题目" placeholder="搜索题目" value="${esc(state.query)}"></label>
+      </div><div class="chips work-filters">${chips}</div>` : ''}
+      ${rows}
+    </section>`;
+  }
+
+  function draw() {
+    if (fromMe && !platform.user) {
+      root.innerHTML = `${ctx.pageStart({ ...ACCOUNT, section: 'me', heading: '个人中心', crumbs: [{ text: '个人中心' }] })}<div class="notice submissions-login">${icon('user')}<p>登录后查看你发起的题目与上传的作品。</p><button class="btn primary sm" data-auth="login">登录 / 注册</button></div>${ctx.pageEnd()}`;
+      setPageTitle(['个人中心', ctx.DATA.title]);
+      return;
+    }
+    if (state.notFound) {
+      root.innerHTML = `${ctx.pageStart({ title: '用户主页', description: '', section: '', heading: '找不到用户', crumbs: [{ text: '用户主页' }] })}<section class="account-empty">${icon('user')}<h2>找不到这位用户</h2><p>该用户不存在，或主页地址有误。</p><a class="btn primary" href="#/questions">回到题库${icon('right')}</a></section>${ctx.pageEnd()}`;
+      setPageTitle(['找不到用户', ctx.DATA.title]);
+      return;
+    }
+    const self = isSelf();
+    const u = state.user;
+    const displayName = u?.nickname || (self ? (platform.user?.nickname || platform.user?.name) : '') || '用户主页';
+    const baseHref = `#/u/${encodeURIComponent(targetId)}`;
+    const tabLabel = self ? ME_TABS[tab] : PROFILE_TABS[tab];
+    const sideTitle = self ? ACCOUNT.title : displayName;
+    const sideDescription = self ? ACCOUNT.description
+      : u ? `${levelText(u.level)} · 发起 ${state.counts?.questions ?? 0} 道题 · ${state.counts?.works ?? 0} 件作品` : '';
+    const nav = targetId ? profileNav(ctx, targetId, self, tab, state.counts) : '';
+    const quota = self ? uploadQuota(state.works ?? []) : null;
+    const caption = tab === 'works'
+      ? (self ? `<span class="upload-quota">${quota.cap && state.works ? `<span class="quota${quota.full ? ' is-full' : ''}" title="${esc(quota.hint)}">等待核验 <b>${quota.used}</b> / ${quota.cap}</span>` : ''}${uploadButton(quota)}</span>`
+        : `<span class="collection-caption">共 ${state.counts?.works ?? 0} 件作品</span>`)
+      : tab === 'questions'
+        ? (self ? `<a class="btn sm" href="#/new">${icon('plus')}发起题目</a>` : `<span class="collection-caption">共 ${state.counts?.questions ?? 0} 道题目</span>`)
+        : `<span class="collection-caption">已参与 ${state.votes ?? 0} 组盲评</span>`;
+    const crumbs = self
+      ? (tab === 'overview' ? [{ text: '个人中心' }] : [{ text: '个人中心', href: baseHref }, { text: tabLabel }])
+      : (tab === 'overview' ? [{ text: displayName, original: Boolean(u) }] : [{ text: displayName, original: Boolean(u), href: baseHref }, { text: tabLabel }]);
+    const body = tab === 'overview' ? renderOverview() : tab === 'works' ? renderWorks() : renderQuestions();
+
+    const activeSearch = document.activeElement?.matches?.('[data-profile-search]') ? document.activeElement : null;
+    const searchPos = activeSearch ? [activeSearch.selectionStart, activeSearch.selectionEnd] : null;
+    root.innerHTML = `${ctx.pageStart({ title: sideTitle, description: sideDescription, section: self ? 'me' : '', heading: tabLabel, caption, nav, crumbs })}
+      ${state.error ? `<p class="form-error submissions-error" role="alert">${esc(state.error)} <button class="btn sm" type="button" data-account-retry>重试</button></p>` : ''}
+      ${body}
+    ${ctx.pageEnd()}`;
+    if (searchPos) {
+      const input = root.querySelector('[data-profile-search]');
+      if (input) { input.focus({ preventScroll: true }); input.setSelectionRange(searchPos[0], searchPos[1]); }
+    }
+    const calendar = root.querySelector('.activity-scroll');
+    if (calendar) calendar.scrollLeft = calendar.scrollWidth;
+    ctx.settleImages();
+    setPageTitle(self ? ['个人中心', ctx.DATA.title] : [{ text: displayName, original: Boolean(u) }, ctx.DATA.title]);
+    drawnReactions = reactionsKey();
+  }
+
+  async function readDetail(path) {
+    const opening = openingDetail;
+    cancelDetail();
+    openingDetail = opening;
+    const version = ++detailRequest, abort = new AbortController();
+    detailController = abort;
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; abort.abort(); }, 15000);
+    try {
+      const data = await api(path, { signal: abort.signal });
+      return current() && version === detailRequest ? data : null;
+    } catch (error) {
+      if (current() && version === detailRequest && error.name !== 'AbortError') toast(timedOut ? '详情加载超时，请重试。' : error.message);
+      return null;
+    } finally {
+      clearTimeout(timer);
+      if (version === detailRequest) detailController = null;
+    }
+  }
+
+  async function openWorkDialog(work, kind) {
+    const key = `${kind}:${pickId(work)}`;
+    if (openingDetail === key) return;
+    openingDetail = key;
+    try {
+      const data = await readDetail(`admin/works/${encodeURIComponent(work.task)}/${encodeURIComponent(work.id)}`);
+      if (!data || !current() || openingDetail !== key) return;
+      const full = { ...ctx.packagedWork(data.work.task, data.work.id), ...data.work };
+      const qList = [...new Map([...(state.questions ?? []), ...(data.question ? [data.question] : [])].map((q) => [q.id, q])).values()];
+      const onChanged = () => { void load(true); };
+      if (kind === 'manage') {
+        openWorkManagement(ctx, full, {
+          questions: qList, audit: data.audit ?? [], createEditor: reviewEditor,
+          onReview: () => { if (current()) void openWorkDialog(full, 'review'); },
+          onContent: () => { if (current()) void openWorkDialog(full, 'content'); },
+          onChanged, onRemoved: onChanged,
+        });
+      } else {
+        (kind === 'content' ? openContent : openReview)(ctx, full, { questions: qList, onChanged });
+      }
+    } finally { if (openingDetail === key) openingDetail = ''; }
+  }
+
+  root.onsubmit = async (event) => {
+    const form = event.target.closest('[data-profile-form]');
+    if (!form || !isSelf()) return;
+    event.preventDefault();
+    const button = form.querySelector('button[type="submit"]');
+    const errorLine = form.querySelector('[data-profile-error]');
+    button.disabled = true;
+    button.textContent = '保存中…';
+    errorLine.hidden = true;
+    try {
+      await api('me', { method: 'PATCH', body: { nickname: new FormData(form).get('nickname') } });
+      state.editing = false;
+      await refreshPlatform('profile');
+      toast('昵称已保存');
+    } catch (error) {
+      errorLine.textContent = error.message;
+      errorLine.hidden = false;
+      button.disabled = false;
+      button.textContent = '保存';
+    }
+  };
+
+  root.oninput = (e) => {
+    const search = e.target.closest('[data-profile-search]');
+    if (!search) return;
+    state.query = search.value.trim();
+    state.page = 1;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => { void load(true); }, 180);
+  };
+
+  root.onclick = async (e) => {
+    const retry = e.target.closest('[data-account-retry]');
+    if (retry) { retry.disabled = true; return load(true); }
+    if (isSelf() && e.target.closest('[data-edit-avatar]')) return pickAvatar();
+    if (isSelf() && e.target.closest('[data-bind="email"]')) return openBindEmail({ change: Boolean(state.email) });
+    const editName = isSelf() && e.target.closest('[data-edit-name], [data-edit-cancel]');
+    if (editName) {
+      state.editing = editName.matches('[data-edit-name]');
+      draw();
+      if (state.editing) root.querySelector('#profile-nickname')?.select();
+      return;
+    }
+    const selfFilter = e.target.closest('[data-self-work-filter]');
+    if (selfFilter) {
+      state.selfFilter = selfFilter.dataset.selfWorkFilter;
+      return draw();
+    }
+    const filter = e.target.closest('[data-profile-filter]');
+    if (filter) {
+      state.filter = filter.dataset.profileFilter;
+      state.page = 1;
+      return load(true);
+    }
+    if (e.target.closest('[data-profile-reset]')) {
+      state.filter = 'all';
+      state.query = '';
+      state.page = 1;
+      return load(true);
+    }
+    const pageBtn = e.target.closest('[data-profile-page]');
+    if (pageBtn && !pageBtn.disabled) {
+      state.page = Number(pageBtn.dataset.profilePage);
+      return load(true);
+    }
+    const manageMember = e.target.closest('[data-manage-member]');
+    if (manageMember && state.adminMember) {
+      openMember(state.adminMember, { audit: state.roleAudit ?? [], onSaved: () => refreshPlatform('review') });
+      return;
+    }
+    const upload = e.target.closest('[data-upload]');
+    if (upload?.getAttribute('aria-disabled') === 'true') return toast(uploadQuota(state.works ?? []).hint);
+    if (upload) {
+      if (await requireUser('登录后上传作品，并在这里跟进核验结果。')) pickTask(ctx);
+      return;
+    }
+    const editWorkBtn = e.target.closest('[data-edit-work]');
+    if (editWorkBtn) {
+      const work = state.works?.find((w) => pickId(w) === editWorkBtn.dataset.editWork);
+      if (work) editWork(ctx, work);
+      return;
+    }
+    const deleteOwnQuestion = e.target.closest('[data-delete-question]');
+    if (deleteOwnQuestion) {
+      const q = state.questions?.find((item) => item.id === deleteOwnQuestion.dataset.deleteQuestion);
+      if (q) await removeQuestion(q);
+      return;
+    }
+    const deleteOwnWork = e.target.closest('[data-delete]');
+    if (deleteOwnWork) {
+      const work = state.works?.find((w) => pickId(w) === deleteOwnWork.dataset.delete);
+      if (work) await removeWork(work, { admin: Boolean(state.viewer?.canManageWorks && !isSelf()) });
+      return;
+    }
+    // Staff work actions on profile
+    const manageWork = e.target.closest('[data-manage-work]');
+    if (manageWork) {
+      const work = state.works?.find((w) => pickId(w) === manageWork.dataset.manageWork);
+      if (!work) return;
+      manageWork.disabled = true;
+      try { await openWorkDialog(work, 'manage'); }
+      finally { manageWork.disabled = false; }
+      return;
+    }
+    const reviewBtn = e.target.closest('[data-review], [data-content]');
+    if (reviewBtn) {
+      const key = reviewBtn.dataset.review ?? reviewBtn.dataset.content;
+      const work = state.works?.find((w) => pickId(w) === key);
+      if (!work) return;
+      reviewBtn.disabled = true;
+      try { await openWorkDialog(work, reviewBtn.dataset.content !== undefined ? 'content' : 'review'); }
+      finally { reviewBtn.disabled = false; }
+      return;
+    }
+    const faceBtn = e.target.closest('[data-face]');
+    if (faceBtn) {
+      const work = state.works?.find((w) => pickId(w) === faceBtn.dataset.work);
+      const spec = FACE_ACTIONS[faceBtn.dataset.face];
+      if (!work || !spec) return;
+      faceBtn.disabled = true;
+      try {
+        await setFaces(work.task, work.id, spec[1]);
+        toast(`${spec[2]}：${work.title}`);
+        await refreshPlatform('review');
+      } catch (err) {
+        toast(err.message);
+      } finally { faceBtn.disabled = false; }
+      return;
+    }
+    // Senior admin question actions on profile
+    const qEdit = e.target.closest('[data-q-edit]');
+    const qDecide = e.target.closest('[data-q-decide]');
+    const qDelete = e.target.closest('[data-q-delete]');
+    const qBtn = qEdit ?? qDecide ?? qDelete;
+    if (qBtn) {
+      const qid = qEdit?.dataset.qEdit ?? qDecide?.dataset.q ?? qDelete?.dataset.qDelete;
+      let q = state.questions?.find((item) => item.id === qid);
+      if (!q || qBtn.disabled) return;
+      qBtn.disabled = true;
+      try {
+        if (qEdit) {
+          const data = await readDetail(`admin/questions/${encodeURIComponent(q.id)}`);
+          if (!data || !current()) return;
+          if (!(await editQuestion(data.question, data.works ?? [], current))) return;
+        } else if (qDecide) {
+          if (!(await decideQuestion(q, qDecide.dataset.qDecide, current))) return;
+        } else if (qDelete) {
+          if (!(await confirmDialog({ title: '删除这道题？', message: `「${q.title}」会从题库中移除并写入审核记录${q.works ? `，${q.works} 件作品随之删除` : ''}。已有投票的题目不能删除。`, confirm: '删除', danger: true }))) return;
+          if (!current()) return;
+          await api(`questions/${encodeURIComponent(q.id)}`, { method: 'DELETE' });
+          if (current()) toast('题目已删除');
+        }
+        if (current()) await refreshPlatform('question');
+      } catch (err) {
+        if (current()) toast(err.message);
+      } finally { qBtn.disabled = false; }
+    }
+  };
+
+  draw();
+  const loading = load();
+  return {
+    ready: targetId ? loading : null,
+    onPlatformChange(reason) {
+      if (reason === 'activity' && tab === 'works' && drawnReactions !== reactionsKey()) draw();
+      if (['activity', 'session', 'session-ready', 'stale'].includes(reason)) return;
+      return load(['profile', 'edit', 'delete', 'question', 'upload', 'review', 'refresh', 'identity'].includes(reason));
+    },
+    destroy() {
+      active = false;
+      request++;
+      controller?.abort();
+      cancelDetail();
+      clearTimeout(poll);
+      clearTimeout(searchTimer);
+      document.removeEventListener('visibilitychange', visibility);
+      root.onsubmit = null;
+      root.oninput = null;
+      root.onclick = null;
+    },
+  };
 }

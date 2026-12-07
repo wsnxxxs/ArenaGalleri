@@ -381,6 +381,7 @@ export async function api(path, { method = 'GET', body, signal } = {}) {
   }
   const resource = path.split('?')[0];
   const endpoint = resource === 'me' || resource === 'review' ? resource
+    : /^guided\/users\/[^/]+$/.test(resource) ? 'me'
     : /^admin\/questions\/[^/]+$/.test(resource) ? 'question'
     : path === 'admin/questions' ? 'questions'
     : path === 'arena/matches' ? 'match'
@@ -966,8 +967,9 @@ export function accountControl(current = false) {
   }
   const user = platform.user;
   const name = user?.nickname || user?.name;
+  const profileHref = globalThis.SAME_PROMPT_CONFIG?.guidedVoting === true && user?.id ? `#/u/${encodeURIComponent(user.id)}` : '#/me';
   if (user) return `<div class="account" data-account${current ? ' data-current' : ''}>
-    <a class="account-btn signed-in" href="#/me"${current ? ' aria-current="page"' : ''} aria-label="${esc(name)} · 个人中心" title="${esc(name)} · 个人中心"><span class="avatar" aria-hidden="true">${avatarFace(user.avatar, name)}</span><span class="account-name" data-i18n-ignore>${esc(name)}</span></a>
+    <a class="account-btn signed-in" href="${profileHref}"${current ? ' aria-current="page"' : ''} aria-label="${esc(name)} · 个人中心" title="${esc(name)} · 个人中心"><span class="avatar" aria-hidden="true">${avatarFace(user.avatar, name)}</span><span class="account-name" data-i18n-ignore>${esc(name)}</span></a>
     <button class="icon-btn account-navigation" data-menu aria-haspopup="true" aria-expanded="false" aria-label="打开导航菜单" title="打开导航菜单">${icon('menu')}</button>
   </div>`;
   return `<div class="account" data-account>
@@ -992,9 +994,10 @@ function menuHtml() {
     return `${nav}<div class="menu-group"><button role="menuitem" data-auth="login">${icon('user')}登录</button><button role="menuitem" data-auth="register">${icon('plus')}注册账号</button></div>`;
   }
   const name = user.nickname || user.name;
+  const profileHref = globalThis.SAME_PROMPT_CONFIG?.guidedVoting === true && user.id ? `#/u/${encodeURIComponent(user.id)}` : '#/me';
   return `${nav}<div class="menu-user"><span class="avatar" aria-hidden="true">${avatarFace(user.avatar, name)}</span><span><b data-i18n-ignore>${esc(name)}</b><small><span class="sr">等级 ${levelOf(user)}</span>${levelBadge(levelOf(user))} · <span>已评 ${platform.me?.votes ?? 0} 组</span></small></span></div>
     <div class="menu-group">
-      <a href="#/me" role="menuitem">${icon('user')}个人中心</a>
+      <a href="${profileHref}" role="menuitem">${icon('user')}个人中心</a>
       ${levelOf(user) === 0 ? `<a href="#/exam" role="menuitem">${icon('check')}资格考试<small class="menu-hint">${platform.qualification ? `进行中 ${platform.qualification.activeAnswered}/${platform.qualification.questionCount}` : '→ Lv1'}</small></a>` : ''}
       ${isStaff(user) ? `<a href="#/review" role="menuitem">${icon('shield')}审核${reviewCount() ? `<span class="count">${reviewCount()}</span>` : ''}</a>` : ''}
       <button role="menuitem" data-logout>${icon('logout')}退出登录</button>
