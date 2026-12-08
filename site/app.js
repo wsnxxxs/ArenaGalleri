@@ -689,7 +689,14 @@ function foldOrder(t, results, lead) {
   const ahead = (r) => r.status === 'verified' && modelKey(r) === modelKey(lead);
   return [...ordered.filter(ahead), ...ordered.filter((r) => !ahead(r))];
 }
-const displayedResults = (t, lead = coverLead(t)) => boostOrder(foldOrder(t, groupVariantResults(t, sortedResults(t), taskState.variants), lead), { sort: resultSort, vendorOf });
+// The new-work boost moves single works ahead of their models, so each fold is gathered back
+// behind its first card: opening a chip shows the model's other works right after it.
+function gatherFolds(results) {
+  const folds = new Map();
+  for (const r of results) folds.set(foldKey(r), [...(folds.get(foldKey(r)) ?? []), r]);
+  return [...folds.values()].flat();
+}
+const displayedResults = (t, lead = coverLead(t)) => gatherFolds(boostOrder(foldOrder(t, groupVariantResults(t, sortedResults(t), taskState.variants), lead), { sort: resultSort, vendorOf }));
 function resultVariantButtons(t, r, pane = null) {
   const choices = variantChoices(t, r);
   if (!choices.length) return '';
