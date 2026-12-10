@@ -3,7 +3,7 @@ import { languageButton, translateText } from './i18n.js';
 // without it as a static archive; `platform.available` is false when no API answers.
 import { $, $$, backdropClick, esc, formatDate, icon } from './ui.js';
 import { bootRead, compatibleBuild, fetchApi, resolveApiMedia, retryRead, setDatapackVersion, staleBuild } from './platform-api.js';
-import { loadTurnstile, mountTurnstile } from './turnstile.js';
+import { AUTH_CHALLENGE_FIELD, authChallenge } from './auth-challenge.js';
 import { CONTACT } from './legal.js';
 import { openAuthDialog } from './auth-dialog.js';
 import { sticker, stickerName } from './stickers.js';
@@ -570,7 +570,7 @@ export function confirmDialog({ title, message, confirm = '确认', danger = fal
 // single-use, so it resets after each send) and a 60-second cooldown. request(token) sends the
 // code and returns the notice to show. widgetFor() resolves the challenge; by default the form
 // mounts its own.
-export function codeSender(sheet, form, request, widgetFor = formWidget(sheet, form)) {
+export function codeSender(sheet, form, request, widgetFor = formWidget(sheet, form).getWidget) {
   let deadline = 0;
   let timer = null;
   let cooldownMessage = '';
@@ -601,11 +601,13 @@ export function codeSender(sheet, form, request, widgetFor = formWidget(sheet, f
     errorLine.textContent = '';
     cooldownMessage = '';
     notice.textContent = '';
-    let widget = null;
+    let widget;
+    let requested = false;
     try {
       widget = await widgetFor();
       if (!sheet.el.isConnected) return;
-      if (widget && !widget.token) { errorLine.textContent = '请先完成人机验证。'; send.disabled = false; return; }
+      if (widget === undefined || (widget && !widget.token)) { send.disabled = false; return; }
+      requested = true;
       notice.textContent = `${await request(widget?.token)}没收到请检查垃圾邮件箱。`;
       if (!sheet.el.isConnected) return;
       coolDown(60);
@@ -619,7 +621,7 @@ export function codeSender(sheet, form, request, widgetFor = formWidget(sheet, f
         coolDown(error.retryAfter);
       } else send.disabled = false;
     } finally {
-      widget?.reset();
+      if (requested) widget?.reset();
     }
   });
   const refreshCountdown = () => { if (timer !== null) tick(); };
@@ -631,19 +633,7 @@ export function codeSender(sheet, form, request, widgetFor = formWidget(sheet, f
 }
 
 function formWidget(sheet, form) {
-  let widget = null;
-  const challenge = $('.auth-turnstile', form);
-  const ready = api('auth/turnstile').then(async ({ siteKey }) => {
-    if (!siteKey || !sheet.el.isConnected) return null;
-    await loadTurnstile();
-    if (!sheet.el.isConnected) return null;
-    challenge.hidden = false;
-    widget = mountTurnstile(challenge, siteKey, (message) => { $('.auth-turnstile-status', form).textContent = message; });
-    return widget;
-  });
-  ready.catch((error) => { $('.form-error', form).textContent = error.message; });
-  sheet.el.addEventListener('close', () => widget?.remove());
-  return () => ready;
+  return authChallenge(sheet, form, () => api('auth/turnstile', { signal: AbortSignal.timeout(8000) }));
 }
 
 const EMAIL_FIELD = `<label class="field"><span class="field-label">邮箱</span><span class="code-row"><input class="input" name="email" type="email" autocomplete="email" autocapitalize="none" spellcheck="false" maxlength="254"><button class="btn" type="button" data-send>发送验证码</button></span></label>`;
@@ -661,8 +651,7 @@ export function openBindEmail({ change = false, reason = '' } = {}) {
       body: `<form class="auth-form" novalidate>
         <p class="sheet-text"><span>${esc(reason || (change ? '验证新邮箱后，原邮箱自动解除绑定。' : '邮箱用于找回密码与账号安全验证。'))}</span><span>验证码 10 分钟内有效。</span></p>
         ${EMAIL_FIELD}
-        <div class="auth-turnstile" hidden></div>
-        <p class="auth-turnstile-status" role="status"></p>
+        ${AUTH_CHALLENGE_FIELD}
         ${CODE_FIELD}
         <p class="form-error" role="alert"></p>
         <p class="code-notice" role="status"></p>
@@ -704,17 +693,16 @@ export const needsEmail = () => platform.user?.emailBound === false && platform.
 function openReset(account = '') {
   return new Promise((resolve) => {
     let done = null;
-    let verified = false;
+    let verified;
     const sheet = openAuthDialog({
       title: '找回密码',
       className: 'auth-sheet code-sheet',
       onClose: () => resolve(done),
       body: `<form class="auth-form" novalidate>
         <div data-reset-step="1">
-          <p class="sheet-text">输入账号，验证码会发到账号绑定的邮箱。没有绑定邮箱的账号，请发邮件至 <a href="mailto:${CONTACT}">${CONTACT}</a> 联系我们。</p>
-          <label class="field"><span class="field-label">账号</span><span class="code-row"><input class="input" name="account" autocomplete="username" maxlength="24" value="${esc(account)}"><button class="btn" type="button" data-send>发送验证码</button></span></label>
-          <div class="auth-turnstile" hidden></div>
-          <p class="auth-turnstile-status" role="status"></p>
+          <p class="sheet-text">输入用户名或绑定邮箱，验证码会发到绑定邮箱。没有绑定邮箱的账号，请发邮件至 <a href="mailto:${CONTACT}">${CONTACT}</a> 联系我们。</p>
+          <label class="field"><span class="field-label">用户名或绑定邮箱</span><span class="code-row"><input class="input" name="account" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" value="${esc(account)}"><button class="btn" type="button" data-send>发送验证码</button></span></label>
+          ${AUTH_CHALLENGE_FIELD}
           <label class="field"><span class="field-label">验证码</span><input class="input" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 位数字"></label>
         </div>
         <div data-reset-step="2" hidden>
@@ -729,10 +717,13 @@ function openReset(account = '') {
     });
     const form = $('form', sheet.el);
     const errorLine = $('.form-error', form);
-    const username = () => form.account.value.trim();
+    const recoveryAccount = () => {
+      const account = form.account.value.trim();
+      if (!account) throw new Error('请填写用户名或绑定邮箱。');
+      return account.includes('@') ? { email: account } : { username: account };
+    };
     codeSender(sheet, form, async (token) => {
-      if (!username()) throw new Error('请填写账号。');
-      await api('auth/email/send', { method: 'POST', body: { purpose: 'reset', username: username(), turnstileToken: token } });
+      await api('auth/email/send', { method: 'POST', body: { purpose: 'reset', ...recoveryAccount(), turnstileToken: token } });
       return '如果该账号绑定了邮箱，验证码已发送到该邮箱。';
     });
     form.addEventListener('submit', async (e) => {
@@ -743,16 +734,17 @@ function openReset(account = '') {
       submit.disabled = true;
       try {
         if (!verified) {
-          await api('auth/email/verify', { method: 'POST', body: { purpose: 'reset', username: username(), code: form.code.value.trim() } });
-          verified = true;
+          const account = { ...recoveryAccount(), code: form.code.value.trim() };
+          await api('auth/email/verify', { method: 'POST', body: { purpose: 'reset', ...account } });
+          verified = account;
           $('[data-reset-step="1"]', form).hidden = true;
           $('[data-reset-step="2"]', form).hidden = false;
           $('.code-notice', form).textContent = '';
           submit.textContent = '重置密码';
           form.password.focus();
         } else {
-          await api('auth/password/reset', { method: 'POST', body: { username: username(), code: form.code.value.trim(), password: form.password.value } });
-          done = username();
+          const result = await api('auth/password/reset', { method: 'POST', body: { ...verified, password: form.password.value } });
+          done = result.username ?? verified.username;
           sheet.close();
           toast('密码已重置，请用新密码登录');
         }
@@ -768,26 +760,16 @@ function openReset(account = '') {
 export function openAuth({ mode = 'login', reason = '' } = {}) {
   return new Promise((resolve) => {
     let user = null;
-    let widget = null;
-    let widgetTask = null;
-    let widgetGeneration = 0;
-    const clearWidget = () => {
-      widgetGeneration++;
-      widget?.remove();
-      widget = null;
-      widgetTask = null;
-    };
     const sheet = openAuthDialog({
       title: mode === 'login' ? '登录' : '注册',
       className: 'auth-sheet auth-entry',
-      onClose: () => { clearWidget(); resolve(user); },
+      onClose: () => resolve(user),
       body: `<form id="auth-form" class="auth-form" autocomplete="on" novalidate>
         ${reason ? `<p class="auth-reason">${esc(reason)}</p>` : ''}
         <label class="field" for="auth-username"><span class="field-label">用户名</span><input id="auth-username" class="input" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="24" required></label>
         <div class="field auth-password-field"><label class="field-label" for="auth-password">密码</label><input id="auth-password" class="input" name="password" type="password" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}" maxlength="128" required><button class="auth-forgot" type="button" data-forgot>忘记密码？</button></div>
         <div data-register hidden>${EMAIL_FIELD}</div>
-        <div class="auth-turnstile" hidden></div>
-        <p class="auth-turnstile-status" role="status"></p>
+        ${AUTH_CHALLENGE_FIELD}
         <div data-register hidden>${CODE_FIELD}</div>
         <p class="form-error" role="alert"></p>
         <p class="code-notice" role="status"></p>
@@ -797,32 +779,8 @@ export function openAuth({ mode = 'login', reason = '' } = {}) {
       </form>`,
     });
     const form = $('form', sheet.el);
-    const challenge = $('.auth-turnstile', form);
-    const challengeStatus = $('.auth-turnstile-status', form);
-    const prepareWidget = () => {
-      const generation = ++widgetGeneration;
-      widgetTask = (async () => {
-        const { siteKey } = await api('auth/turnstile');
-        if (siteKey !== null && (typeof siteKey !== 'string' || !siteKey)) throw new Error('人机验证加载失败，请刷新页面重试。');
-        if (generation !== widgetGeneration || !sheet.el.isConnected || !siteKey) return null;
-        await loadTurnstile();
-        if (generation !== widgetGeneration || !sheet.el.isConnected) return null;
-        challenge.hidden = false;
-        const mounted = mountTurnstile(challenge, siteKey, (message) => {
-          if (generation === widgetGeneration) challengeStatus.textContent = message;
-        });
-        widget = mounted;
-        return mounted;
-      })().catch((error) => {
-        if (generation === widgetGeneration) widgetTask = null;
-        throw error;
-      });
-      return widgetTask;
-    };
+    const challenge = formWidget(sheet, form);
     const setMode = (next) => {
-      clearWidget();
-      challenge.hidden = true;
-      challengeStatus.textContent = '';
       mode = next;
       const login = mode === 'login';
       sheet.setTitle(login ? '登录' : '注册');
@@ -838,10 +796,6 @@ export function openAuth({ mode = 'login', reason = '' } = {}) {
       form.email.disabled = login;
       form.code.disabled = login;
       $('.form-error', form).textContent = '';
-      const generation = widgetGeneration + 1;
-      prepareWidget().catch((error) => {
-        if (generation === widgetGeneration && sheet.el.isConnected) $('.form-error', form).textContent = error.message;
-      });
     };
     setMode(mode);
     // Registration binds the email up front: the challenge guards the code, and the code
@@ -849,8 +803,12 @@ export function openAuth({ mode = 'login', reason = '' } = {}) {
     codeSender(sheet, form, async (token) => {
       const data = await api('auth/email/send', { method: 'POST', body: { purpose: 'register', email: form.email.value.trim(), turnstileToken: token } });
       return `验证码已发送至 ${data.email}。`;
-    }, () => widgetTask ?? prepareWidget());
-    $('[data-switch]', form).addEventListener('click', () => { setMode(mode === 'login' ? 'register' : 'login'); form.username.focus(); });
+    }, challenge.getWidget);
+    $('[data-switch]', form).addEventListener('click', () => {
+      setMode(mode === 'login' ? 'register' : 'login');
+      challenge.retry();
+      form.username.focus();
+    });
     // Recovery opens above the sign-in sheet and hands the account back to it.
     $('[data-forgot]', form).addEventListener('click', async () => {
       const account = await openReset(form.username.value.trim());
@@ -866,7 +824,8 @@ export function openAuth({ mode = 'login', reason = '' } = {}) {
       const switchButton = $('[data-switch]', form);
       submit.disabled = true;
       switchButton.disabled = true;
-      let loginSent = false;
+      $('.form-error', form).textContent = '';
+      let submittedWidget;
       try {
         const body = { name: form.username.value, password: form.password.value };
         if (mode === 'register') {
@@ -874,10 +833,10 @@ export function openAuth({ mode = 'login', reason = '' } = {}) {
           if (!body.email) throw new Error('请填写邮箱，注册需要绑定邮箱。');
           if (!body.code) throw new Error('请先发送并填写邮箱验证码。');
         } else {
-          const mounted = await (widgetTask ?? prepareWidget());
-          if (mounted && !mounted.token) throw new Error('请先完成人机验证。');
-          body.turnstileToken = mounted?.token ?? '';
-          loginSent = true;
+          const widget = await challenge.getWidget();
+          if (widget === undefined || (widget && !widget.token)) return;
+          body.turnstileToken = widget?.token ?? '';
+          submittedWidget = widget;
         }
         const result = await api(`auth/${mode}`, { method: 'POST', body });
         user = result.user;
@@ -888,10 +847,10 @@ export function openAuth({ mode = 'login', reason = '' } = {}) {
           : needsEmail() ? '欢迎回来。账号还未绑定邮箱，上传和发起题目前需要先绑定' : `欢迎回来，${user.nickname || user.name}`);
       } catch (error) {
         $('.form-error', form).textContent = error.message;
+      } finally {
         submit.disabled = false;
         switchButton.disabled = false;
-      } finally {
-        if (loginSent) widget?.reset();
+        submittedWidget?.reset();
       }
     });
     setTimeout(() => { if (sheet.el.isConnected) form.username.focus(); });

@@ -113,6 +113,7 @@ dialog.sheet.auth-sheet, .auth-overlay .sheet.auth-sheet { width: min(380px, cal
 .auth-turnstile:not([hidden]) { margin: 0 0 12px; }
 .auth-turnstile-status { margin: 0; color: var(--accent); font-size: 13px; }
 .auth-turnstile-status:empty { display: none; }
+.auth-turnstile-retry { margin-bottom: 12px; min-height: 30px; font-size: 13px; }
 .auth-form .btn.full { margin-top: 4px; min-height: 42px; }
 .auth-legal { margin: 0 0 12px; color: var(--muted); font-size: 12px; line-height: 1.7; text-align: center; }
 .auth-legal a { color: var(--ink-2); text-underline-offset: 3px; }
