@@ -42,7 +42,8 @@ const phrases = Object.fromEntries(`
 验证，继续|Verify and continue
 两次输入的密码不一致。|The passwords do not match.
 密码已重置，请用新密码登录|Password reset. Sign in with your new password.
-请填写账号。|Enter your username.
+请填写用户名或绑定邮箱。|Enter your username or linked email.
+用户名或绑定邮箱|Username or linked email
 至少 8 位|At least 8 characters
 6 位数字|6 digits
 2–24 位中文、字母、数字或下划线|2–24 Chinese characters, letters, numbers or underscores
@@ -63,6 +64,10 @@ const phrases = Object.fromEntries(`
 请填写邮箱，注册需要绑定邮箱。|Enter an email address to create your account.
 请先发送并填写邮箱验证码。|Request a code and enter it first.
 请先完成人机验证。|Complete the human verification first.
+正在加载人机验证…|Loading human verification…
+正在进行人机验证…|Human verification in progress…
+验证等待时间较长，可以继续等待或重新验证。|Verification is taking longer than expected. You can wait or try again.
+重新验证|Retry verification
 人机验证加载失败，请稍后重试。|Human verification failed to load. Try again shortly.
 人机验证加载失败，请检查网络后重试。|Human verification failed to load. Check your connection and try again.
 人机验证加载失败，请刷新页面重试。|Human verification failed to load. Refresh and try again.
@@ -672,7 +677,7 @@ const dynamic = Object.fromEntries(`
 原因：|Reason:
 ArenaGalleri 运营团队|ArenaGalleri team
 来源：亿模亿样（{value}）|Source: ArenaGalleri ({value})
-输入账号，验证码会发到账号绑定的邮箱。没有绑定邮箱的账号，请发邮件至|Enter your username. A code will be sent to its linked email. If no email is linked, email
+输入用户名或绑定邮箱，验证码会发到绑定邮箱。没有绑定邮箱的账号，请发邮件至|Enter your username or linked email. A code will be sent to the linked address. If no email is linked, email
 联系我们。|to contact us.
 注册即表示你已阅读并同意|By signing up, you confirm that you have read and agree to\u0020
 与|\u0020and\u0020
