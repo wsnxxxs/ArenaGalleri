@@ -67,3 +67,10 @@ test('an unusable voted or fixed fallback gives way to the best media-bearing wo
   assert.equal(taskCover({ results: [noOpus, noAstra, { ...modelOnly, previewMode: 'screenshot' }] }), null);
   assert.equal(taskCover({ results: [noOpus, noAstra] }, noOpus.id), null);
 });
+
+test('Persistent leads Ultracode only when there is no voted pick', () => {
+  const results = [work('u', 'a', 'Ultracode'), work('p', 'a', 'persistent')];
+  const keyOf = (r) => r.model;
+  assert.equal(representatives(results, keyOf).get('a').id, 'p');
+  assert.equal(representatives(results, keyOf, { a: 'u' }).get('a').id, 'u');
+});
