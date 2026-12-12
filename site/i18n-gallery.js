@@ -447,6 +447,8 @@ export default {
   '全屏': 'Full screen', '全屏（F）': 'Full screen (F)', '关闭这一栏': 'Close this pane',
   '将当前作品加入三维沙盘': 'Add this work to the 3D sandbox', '沙盘': 'Sandbox',
   '该作品尚未构建，无法在线预览。': 'This work has not been built yet and cannot be previewed.',
+  '文件较大，加载和操作可能卡顿。': 'This file is large; loading and interaction may be slow.',
+  '仍在本页加载': 'Load on this page', '在新标签页打开': 'Open in a new tab',
   '服务商': 'Service provider', '作者原始声明': 'Author’s original declaration', '查看原作': 'View original',
   '找不到页面': 'Page not found', '回到首页': 'Back to home', '正在打开…': 'Opening…',
   '正在载入题目…': 'Loading questions…', '数据加载失败': 'Could not load data', '请稍后刷新页面。': 'Refresh the page later.',

@@ -533,6 +533,9 @@ body[data-preview-mode="model"] .result-media > a:has(.result-model-poster) > im
 .loader b { font: 600 24px var(--serif); letter-spacing: 0.04em; margin-top: 14px; }
 .loader span { color: rgb(255 255 255 / 62%); font-size: 12.5px; }
 .loader.gone { opacity: 0; visibility: hidden; pointer-events: none; }
+.loader-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 18px; }
+.loader-actions .btn { min-height: 36px; border-color: rgb(255 255 255 / 30%); background: rgb(255 255 255 / 10%); color: #f1f0ec; }
+.loader-actions .btn:hover { border-color: rgb(255 255 255 / 55%); background: rgb(255 255 255 / 16%); }
 .spinner { width: 28px; height: 28px; border: 2px solid rgb(255 255 255 / 16%); border-top-color: #f1f0ec; border-radius: 50%; animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 

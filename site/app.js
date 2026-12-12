@@ -31,6 +31,7 @@ import { popularQuestions, recommendQuestions } from './question-recommendations
 import { createWorkControls, workFrameUrl } from './work-controls.js';
 import { hasModelPreview, screenshotOf } from './work-preview-media.js';
 import { watchViewerFrame } from './viewer-loading.js';
+import { shouldWarnLargePreview } from './scene-size.js';
 import { routeParts } from './route-path.js';
 import { createDeferredMedia } from './deferred-media.js';
 import { cascade, flip, scene, settleIn, slideIn, zoomFrom } from './motion.js';
@@ -1491,6 +1492,9 @@ function workFacts(t, r) {
 function createViewer(t) {
   const state = { panes: [], queries: [], active: 0, guide: store.get('guide') === '1' && wide() };
   const frameLoads = new Map();
+  const loadGeneration = new WeakMap();
+  // A work that mounted once reloads directly, including one confirmed through the large-work prompt.
+  const directLoads = new Set();
   let blurTimer;
   const clearFrameLoads = () => { for (const stop of frameLoads.values()) stop(); frameLoads.clear(); };
   const frameOrigin = (frame) => { try { return new URL(frame.src).origin; } catch { return ''; } };
@@ -1577,7 +1581,7 @@ function createViewer(t) {
     </section>`;
   }
 
-  function load(i) {
+  function load(i, { mountOnly = false } = {}) {
     frameLoads.get(i)?.();
     frameLoads.delete(i);
     const r = byId(state.panes[i]);
@@ -1585,6 +1589,11 @@ function createViewer(t) {
     const body = $('.pane-body', pane);
     const previous = $('iframe', body);
     if (previous) controls.remove(previous);
+    // A pending load must not mount into a pane that has since changed work or gone away.
+    const generation = (loadGeneration.get(pane) ?? 0) + 1;
+    loadGeneration.set(pane, generation);
+    const stale = () => loadGeneration.get(pane) !== generation || !pane.isConnected
+      || state.panes[Number(pane.dataset.pane)] !== r.id;
     $('select', pane).value = r.id;
     $('.pane-variants', pane).innerHTML = resultVariantButtons(t, r, i);
     $('.pane-variants', pane).hidden = !variantChoices(t, r).length;
@@ -1592,23 +1601,44 @@ function createViewer(t) {
       body.innerHTML = `<div class="loader static"><b><span data-i18n-ignore>${esc(r.title)}</span></b><span>该作品尚未构建，无法在线预览。</span></div>`;
       return;
     }
-    const split = state.panes.length > 1;
-    const src = workFrameUrl(r.scene, state.queries[i], split && !hosted(r));
     const bg = versionedMedia(cover(r));
-    // Works on the content origin get the frame sandbox that repeats the server's policy.
-    const sandbox = hosted(r) ? '' : ' sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-pointer-lock allow-downloads" referrerpolicy="no-referrer"';
-    // Replace the whole frame so the previous scene's WebGL context is released.
-    body.innerHTML = `<iframe data-i18n-ignore src="${esc(src)}" title="${esc(r.title)} · ${esc(label(r))}" allow="fullscreen; autoplay; clipboard-write" allowfullscreen${sandbox}></iframe>
-      <div class="loader"${bg ? ` style="--cover:url('${esc(bg)}')"` : ''}><div class="spinner" aria-hidden="true"></div><b><span data-i18n-ignore>${esc(r.title)}</span></b><span><span data-i18n-ignore>${esc(label(r))}</span> · 正在载入</span></div>`;
-    const frame = $('iframe', body);
-    if (split) controls.add(frame, { inject: hosted(r) });
-    const loader = $('.loader', body);
-    frameLoads.set(i, watchViewerFrame(frame, {
-      onLoaded: () => { loader.classList.add('gone'); frameLoads.delete(Number(pane.dataset.pane)); syncAudioTheme(frame); },
-      onSlow: () => {
-        loader.innerHTML = `<b>作品尚未完成载入</b><span>可以重新载入这一侧，或继续等待。</span><button class="btn" type="button" data-pane-reload="${pane.dataset.pane}">${icon('reload')}重新载入当前栏</button>`;
-      },
-    }));
+    const mount = () => {
+      if (stale()) return;
+      const slot = Number(pane.dataset.pane);
+      const split = state.panes.length > 1;
+      const src = workFrameUrl(r.scene, state.queries[slot], split && !hosted(r));
+      // Works on the content origin get the frame sandbox that repeats the server's policy.
+      const sandbox = hosted(r) ? '' : ' sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-pointer-lock allow-downloads" referrerpolicy="no-referrer"';
+      // Replace the whole frame so the previous scene's WebGL context is released.
+      body.innerHTML = `<iframe data-i18n-ignore src="${esc(src)}" title="${esc(r.title)} · ${esc(label(r))}" allow="fullscreen; autoplay; clipboard-write" allowfullscreen${sandbox}></iframe>
+        <div class="loader"${bg ? ` style="--cover:url('${esc(bg)}')"` : ''}><div class="spinner" aria-hidden="true"></div><b><span data-i18n-ignore>${esc(r.title)}</span></b><span><span data-i18n-ignore>${esc(label(r))}</span> · 正在载入</span></div>`;
+      const frame = $('iframe', body);
+      if (split) controls.add(frame, { inject: hosted(r) });
+      const loader = $('.loader', body);
+      directLoads.add(r.id);
+      frameLoads.set(slot, watchViewerFrame(frame, {
+        onLoaded: () => { loader.classList.add('gone'); frameLoads.delete(Number(pane.dataset.pane)); syncAudioTheme(frame); },
+        onSlow: () => {
+          loader.innerHTML = `<b>作品尚未完成载入</b><span>可以重新载入这一侧，或继续等待。</span><button class="btn" type="button" data-pane-reload="${pane.dataset.pane}">${icon('reload')}重新载入当前栏</button>`;
+        },
+      }));
+    };
+    const showLarge = () => {
+      if (stale()) return;
+      const slot = Number(pane.dataset.pane);
+      body.innerHTML = `<div class="loader large-scene"${bg ? ` style="--cover:url('${esc(bg)}')"` : ''}>
+        <b><span data-i18n-ignore>${esc(r.title)}</span></b>
+        <span>文件较大，加载和操作可能卡顿。</span>
+        <div class="loader-actions">
+          <button class="btn" type="button" data-load-large="${slot}">仍在本页加载</button>
+          <button class="btn" type="button" data-open-large="${slot}">在新标签页打开</button>
+        </div>
+      </div>`;
+    };
+    if (mountOnly || directLoads.has(r.id)) return mount();
+    // The backend publishes a boolean for oversized entry HTML, so no size probe is needed here.
+    if (shouldWarnLargePreview(r)) showLarge();
+    else mount();
   }
 
   function renderGuide() {
@@ -1730,6 +1760,15 @@ function createViewer(t) {
   };
 
   el.addEventListener('click', (e) => {
+    const largeLoad = e.target.closest('[data-load-large]');
+    if (largeLoad) return load(Number(largeLoad.dataset.loadLarge), { mountOnly: true });
+    const largeOpen = e.target.closest('[data-open-large]');
+    if (largeOpen) {
+      const i = Number(largeOpen.dataset.openLarge);
+      const r = byId(state.panes[i]);
+      if (r?.scene) window.open(workFrameUrl(r.scene, state.queries[i]), '_blank', 'noopener');
+      return;
+    }
     const retry = e.target.closest('[data-pane-reload]');
     if (retry) return load(Number(retry.dataset.paneReload));
     const variant = e.target.closest('[data-pane-variant]');
@@ -2034,6 +2073,7 @@ function resultOf(pack, w) {
     captures: w.captures ?? pack?.captures ?? {},
     files: w.files,
     bytes: w.bytes,
+    large: w.large,
     arena: w.arena,
     aiScore: w.aiScore ?? pack?.aiScore ?? null,
   };
