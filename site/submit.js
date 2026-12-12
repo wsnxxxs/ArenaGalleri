@@ -184,7 +184,7 @@ export function uploadFlow(root, ctx, options) {
       ${pendingFull() ? `<div class="notice">${icon('clock')}<p>你已有 ${platform.me.pending} 件作品在等待核验，核验之后再上传新的作品吧。</p></div>` : picker}
       ${pendingFull() ? '' : '<p class="fine">网络较慢时，上传可能需要较长时间。请保持页面打开；长时间没有进展，可取消后重试。</p>'}
       ${state.error ? `<p class="form-error" role="alert">${esc(state.error)}</p>` : ''}
-      ${pendingFull() ? '' : `<details class="fold"><summary>${icon('right')}${isText() ? '全部原文要求' : '全部文件要求'}</summary><ul class="plain">${rules.map((rule) => `<li>${rule}</li>`).join('')}</ul></details>`}
+      ${pendingFull() ? '' : `<details class="fold"><summary>${icon('next')}${isText() ? '全部原文要求' : '全部文件要求'}</summary><ul class="plain">${rules.map((rule) => `<li>${rule}</li>`).join('')}</ul></details>`}
     </div>`;
   }
 

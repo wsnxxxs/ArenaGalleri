@@ -15,7 +15,7 @@ import { initI18n, languageButton, setPageTitle } from './i18n.js';
 //   #/me · #/review           personal center · review queue (platform)
 //   #/terms · #/privacy       terms of use and disclaimer · privacy policy
 import { $, $$, LOGO, brandMark, byName, esc, ext, formatBytes, formatDate, icon, img, pad, reducedMotion, store, syncThemeUi, themeButton, versionedMedia } from './ui.js';
-import { STATUS, accountControl, api, arenaScope, arenaText, avatarFace, bySite, catalogState, connectPlatform, can, isStaff, onPlatformChange, platform, reactionBar, refreshAccountControls, refreshPlatform, requestPlatform, setFaces, setActivityNeeded, startPlatformRecovery, statusBadge, toast } from './platform.js';
+import { STATUS, accountControl, api, arenaScope, arenaText, avatarFace, bySite, canDecide, catalogState, connectPlatform, can, isStaff, onPlatformChange, platform, reactionBar, refreshAccountControls, refreshPlatform, requestPlatform, setFaces, setActivityNeeded, startPlatformRecovery, statusBadge, toast } from './platform.js';
 import { bootRead } from './platform-api.js';
 import { mount as renderLanding } from './home.js';
 import { startAnnouncements } from './announcements.js';
@@ -883,6 +883,7 @@ function resultCard(t, r, coverWork) {
       ${r.status === 'questioned' && r.reason ? `<p data-i18n-ignore class="result-reason">${icon('alert')}<span>${esc(r.reason)}</span></p>` : ''}
       <div class="result-foot">
         ${r.gallery.length ? `<button class="text-action" data-gallery="${esc(r.id)}">${icon('image')}截图 ${r.gallery.length}</button>` : ''}
+        ${canDecide() ? `<button class="text-action" data-manage-work="${esc(r.id)}" aria-label="管理「${esc(r.title)}」">管理</button>` : ''}
         ${reactionBar(workKey(t, r), { locked: !interactive(r) })}
       </div>
     </div>
@@ -1139,6 +1140,8 @@ function renderTask(t) {
     }
     const shot = e.target.closest('[data-shot]');
     if (shot) openCompareLightbox(t, shot.dataset.shot);
+    const manage = e.target.closest('[data-manage-work]');
+    if (manage) void manageWork(manage, t.id, manage.dataset.manageWork);
     const gal = e.target.closest('[data-gallery]');
     if (gal) {
       const r = t.results.find((x) => x.id === gal.dataset.gallery);
@@ -1457,6 +1460,14 @@ function sourceFacts(r) {
 // Staff switches beside a verified work: [button, faces, toast].
 const VIEWER_FACES = { 'arena-on': ['开启盲评', { show_arena: true }, '已开启盲评'], 'arena-off': ['移出盲评', { show_arena: false }, '已移出盲评'],
   hide: ['撤下', { show_gallery: false, show_arena: false }, '已撤下'] };
+// Staff fix a work's information from gallery pages in the review center's sheet.
+async function manageWork(button, taskId, id) {
+  button.disabled = true;
+  try { await (await import('./account.js')).manageWork(context(), taskId, id); }
+  catch (error) { toast(error.message); }
+  finally { button.disabled = false; }
+}
+
 // A work's review state, who published it and how it was made.
 function workFacts(t, r) {
   const info = STATUS[r.status];
@@ -1466,7 +1477,7 @@ function workFacts(t, r) {
   return `<div class="guide-block guide-status" data-status="${r.status}">
     <h3>核验状态</h3>
     <p class="guide-state">${statusBadge(r.status, { always: true })}${r.status === 'verified' && !canBlind ? '<span>已公开 · 盲评暂未开放</span>' : arenaText(r.arena) ? `<span>已公开</span> · <span>${esc(arenaText(r.arena))}</span>` : `<span>${esc(info.hint)}</span>`}</p>
-    ${switches.length ? `<div class="actions">${switches.map((action) => `<button class="btn sm" data-face="${action}">${VIEWER_FACES[action][0]}</button>`).join('')}</div>` : ''}
+    ${canDecide() || switches.length ? `<div class="actions">${canDecide() ? `<button class="btn sm" data-manage-work="${esc(r.id)}">管理作品</button>` : ''}${switches.map((action) => `<button class="btn sm" data-face="${action}">${VIEWER_FACES[action][0]}</button>`).join('')}</div>` : ''}
     ${r.reason ? `<p data-i18n-ignore class="guide-reason">${esc(r.reason)}</p>` : ''}
     <dl class="facts">
       <div><dt>发布</dt><dd><span data-i18n-ignore>${esc(authorName(r))}</span>${r.addedAt ? ` · <span data-i18n-date="${esc(r.addedAt)}">${formatDate(r.addedAt)}</span>` : ''}</dd></div>
@@ -1735,6 +1746,8 @@ function createViewer(t) {
     if (v === 'full') return fullscreen();
     if (v === 'prev') return cycle(-1);
     if (v === 'next') return cycle(1);
+    const manage = e.target.closest('[data-manage-work]');
+    if (manage) return void manageWork(manage, t.id, manage.dataset.manageWork);
     const face = e.target.closest('[data-face]');
     if (face) {
       const r = byId(state.panes[state.active]);

@@ -210,7 +210,6 @@ dialog.sheet.avatar-sheet { width: min(440px, calc(100% - 32px)); }
 .profile-form .form-error { margin: 8px 0 0; }
 .profile-logout { flex: none; color: var(--muted); font-size: 12px; }
 .profile-logout:hover { color: var(--ink); }
-.collection-heading .review-tabs { margin: 0; }
 .profile-activity { padding: 24px 0; border-bottom: 1px solid var(--line); }
 /* Account binding: one row per method; email is the first. */
 .profile-bindings { padding: 24px 0; border-bottom: 1px solid var(--line); }
@@ -750,7 +749,6 @@ fieldset.field > legend { padding: 0; margin-bottom: 6px; }
 .submissions-login { margin-top: 24px; }
 .submissions-error { margin-top: 20px; }
 .submission-section { padding: 22px 0 40px; }
-.submission-summary { margin-bottom: 14px; color: var(--muted); font-size: 12px; }
 /* 我的作品: where each upload stands, the filters by stage, and the unverified quota. */
 .work-filters { margin: 0 0 14px; }
 .work-filters .chip { min-height: 27px; padding: 0 10px; font-size: 12px; }

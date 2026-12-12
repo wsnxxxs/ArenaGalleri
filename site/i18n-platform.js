@@ -340,7 +340,7 @@ const phrases = Object.fromEntries(`
 风险类别|Risk categories
 未完成原因|Reason not completed
 这是新题目的示例结果：题目和内容通过审核后，结果才会进入核验。|This is a sample for a new question. Verification starts after the question and content are approved.
-这一步只看能否公开：违法、色情、仇恨、诈骗、恶意脚本等。作品质量和生成信息在「核验」里判断。|This step checks whether publication is allowed: illegal content, sexual content, hate, fraud, malicious scripts, etc. Quality and generation details are checked during verification.
+这一步只看能否公开：违法、色情、仇恨、诈骗、恶意脚本等。作品质量和生成信息在「作品核验」里判断。|This step checks whether publication is allowed: illegal content, sexual content, hate, fraud, malicious scripts, etc. Quality and generation details are checked during verification.
 可补充或纠正信息，内容通过后仍需核验|You can complete or correct the information. Verification is still required after content approval.
 理由|Reason
 拒绝时必填，作者会看到|Required for rejection. Visible to the author.
@@ -393,7 +393,7 @@ const phrases = Object.fromEntries(`
 没有等待人工审核内容的投稿|No uploads awaiting manual content review
 没有等待核验的投稿|No uploads awaiting verification
 内容已拒绝|Content rejected
-内容放行后转入「核验」；新题目的示例结果等题目通过后再进入。|Approved content moves to verification. Samples for new questions wait for question approval first.
+内容放行后转入「作品核验」；新题目的示例结果等题目通过后再进入。|Approved content moves to verification. Samples for new questions wait for question approval first.
 作品不会公开，作者会看到理由。|The work stays private. The author can see the reason.
 已通过核验|Verified
 已标记存疑|Marked disputed
@@ -412,7 +412,7 @@ const phrases = Object.fromEntries(`
 展览馆|Gallery
 没有匹配的作品|No matching works
 清除筛选|Clear filters
-信息、核验与展示状态分别管理|Manage information, verification and visibility separately
+信息、审核与展示设置都在「管理」里处理|Details, reviews and display settings are all handled under Manage
 搜索作品、模型或发布者|Search works, models or publishers
 按题目筛选|Filter by question
 按盲评状态筛选|Filter by evaluation state
@@ -438,7 +438,7 @@ const phrases = Object.fromEntries(`
 还没有记录。|No records yet.
 处理过的题目在|Processed questions are in
 里。|.
-完成后会自动转入「核验」或回到这里，也可以提前人工审核|Will move to verification or return here automatically. Manual review is also available now.
+完成后会自动转入「作品核验」或回到这里，也可以提前人工审核|Will move to verification or return here automatically. Manual review is also available now.
 还没有核验过的作品|No verified works yet
 审核分类|Review categories
 待处理|Pending
@@ -692,12 +692,18 @@ ArenaGalleri 运营团队|ArenaGalleri team
 {value} works{value2}，{value3} works未处理|{value} works {value2}; {value3} works unprocessed
 {value} questions{value2}，{value3} questions未处理|{value} questions {value2}; {value3} questions unprocessed
 题目只能人工审核，通过后进入题库并开放投稿。确认提示词是一项具体、可比较的生成任务；拒绝时写明理由，作者会看到。示例结果的内容可以在题目里直接审核。|Questions require manual review before publication and uploads. Check that the prompt describes a specific, comparable generation task. Explain rejections to the author. Sample content can be reviewed within the question.
-只判断能否公开。自动审核没能确定的投稿在这里由人决定：通过后转入「核验」，拒绝时写明理由，作者会看到。针对审查模型的提示词注入会被自动拒绝、不进这里；要复查或改判，到「已处理」的「机审拒绝」「疑似注入」。|Decide whether publication is allowed when automatic review is inconclusive. Approval moves to verification; rejection requires a reason visible to the author. Prompt injection targeting the reviewer is rejected automatically. Reconsider those decisions under Processed → Automatically rejected or Suspected injection.
+只判断能否公开。自动审核没能确定的投稿在这里由人决定：通过后转入「作品核验」，拒绝时写明理由，作者会看到。针对审查模型的提示词注入会被自动拒绝、不进这里；要复查或改判，到「已处理」的「机审拒绝」「疑似注入」。|Decide whether publication is allowed when automatic review is inconclusive. Approval moves to verification; rejection requires a reason visible to the author. Prompt injection targeting the reviewer is rejected automatically. Reconsider those decisions under Processed → Automatically rejected or Suspected injection.
 内容已通过、还没核验的投稿，最早的在前。核对能否运行、是否符合题目、生成信息是否可信。通过即公开到展览馆，单轮生成且无人工介入的同时进入盲评；无法核实的标记存疑并写明原因。|Content-approved uploads awaiting verification, oldest first. Check that they run, answer the question and have credible generation details. Verification publishes to the gallery; single-round generation without human intervention also enters blind review. Mark unverifiable works disputed and explain why.
-核验过的作品，每行写明现在在哪里显示，按钮就是下一步。存疑与拒绝的原因对作者可见。|Verified works show their current visibility and next actions. Authors can see dispute and rejection reasons.
+已有结论的作品，每行写明现在在哪里显示。需要改信息或改判时点「管理」；存疑与拒绝的原因对作者可见。|Works with a decision, each showing where it currently appears. Use Manage to edit details or change a decision. Authors can see dispute and rejection reasons.
 最近的审核与管理操作。|Recent review and management actions.
+操作记录|Activity log
+其他队列还有待处理的项目。|Other queues still have items waiting.
+待处理 {count} 项|{count} pending
+没有待处理的项目|Nothing pending
+审核与管理|Review and management
+审核列表没有载入|The review list did not load
 站内的全部题目：发布者、公开状态和作品情况。可以编辑、开关投稿、指定封面、撤下或恢复；已有投票的题目不能删除。|All questions with publishers, publication state and works. Edit, open or close uploads, choose covers, hide or restore questions. Questions with votes cannot be deleted.
-查找、编辑作品信息，分别管理展览馆与盲评展示。审核决定在作品详情中单独处理；保存信息不会自动通过审核。|Find and edit works and manage gallery and evaluation visibility separately. Review decisions are made in work details; saving information does not approve a work.
+查找站内任意作品。信息、展示设置和审核结论都在「管理」里处理；「保存修改」不改变审核结论。|Find any work on the site. Details, display settings and review decisions are all handled under Manage; Save changes does not change a review decision.
 站内的全部账号：角色、邮箱和参与情况。可以把成员设为普通或高级管理员，也可以撤销；自己和服务器固定的账号除外。|All accounts with roles, email and participation. Grant or revoke administrator and senior administrator roles, except for your own account and server-fixed accounts.
 件|works
 道|questions

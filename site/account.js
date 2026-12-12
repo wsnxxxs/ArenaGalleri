@@ -1,10 +1,10 @@
 import { setPageTitle } from './i18n.js';
 // Personal center (#/me), and the admin review queue (#/review[/<tab>]).
-import { $, $$, brandMark, esc, formatBytes, formatDate, formatTime, icon, img } from './ui.js';
+import { $, $$, brandMark, esc, formatDate, formatTime, icon, img } from './ui.js';
 import { memberChips, memberList, memberResults, membersState, openMember } from './member-management.js';
 import { accountVersion, api, apiRemembered, arenaText, autoRejected, avatarFace, byStaff, canDecide, levelBadge, levelOf, confirmDialog, injected, isSenior, isStaff, moderationBadge, openBindEmail, openDialog, platform, QUESTION_LABELS, recall, refreshPlatform, requireUser, reviewCount, reviewVerdict, riskLabels, ROLE_LABELS, setFaces, statusBadge, toast, updateRememberedReviewWork } from './platform.js';
 import { effortOptions, onWorkFieldChange, readWorkFields, workFieldsHtml } from './work-fields.js';
-import { openWorkManagement } from './work-management.js';
+import { openWorkManagement, withdrawWork } from './work-management.js';
 import { CATEGORIES, categoryLabel, domainsOf, matchesQuery } from './categories.js';
 import { categoryField, domainField, syncDomains } from './question-fields.js';
 import { referenceEditor, referenceSheet, referencesEnabled } from './references.js';
@@ -15,8 +15,8 @@ import { lineDiff } from './line-diff.js';
 // The review queue runs one pipeline: 题目审核 → 内容审核 → 作品核验. The first group only
 // counts what needs a person; the second lists what has been decided; the third manages every
 // question and work. Questions belong to senior admins; moderators manage works too.
-const TODO_TABS = { questions: '题目', content: '内容', unverified: '核验' };
-const DONE_TABS = { done: '已处理', log: '记录' };
+const TODO_TABS = { questions: '题目审核', content: '内容审核', unverified: '作品核验' };
+const DONE_TABS = { done: '已处理', log: '操作记录' };
 const MANAGE_TABS = { catalog: '全部题目', works: '全部作品', members: '全部成员' };
 const todoTabs = () => Object.fromEntries(Object.entries(TODO_TABS).filter(([id]) => id !== 'questions' || isSenior()));
 const manageTabs = () => Object.fromEntries(Object.entries(MANAGE_TABS).filter(([id]) => id === 'works' || isSenior()));
@@ -157,22 +157,22 @@ const pickBox = (id, title, picked) => `<label class="row-pick"><input type="che
 // Who published a work or question, for staff: members by name, staff by name and role.
 const publisher = (ctx, item) => (byStaff(item) ? `${item.author?.name ?? ctx.DATA.title} · ${ROLE_LABELS[item.author?.role ?? 'admin']}` : item.author.name ?? '已注销的用户');
 const publisherHtml = (ctx, item) => `<span data-i18n-ignore>${esc(item.author?.name ?? (byStaff(item) ? ctx.DATA.title : ''))}</span>${byStaff(item) ? ` · <span>${ROLE_LABELS[item.author?.role ?? 'admin']}</span>` : item.author?.name ? '' : '<span>已注销的用户</span>'}`;
-// What the admin does next with a work, by bucket; one primary action per row. A moderator's
-// Both administrator roles may review their own works; only senior admins delete.
+// What the admin does next with a work, by bucket. Every row opens the same 管理作品 sheet; its
+// button names the step waiting there. Both administrator roles may review their own works; only
+// senior admins delete.
+const MANAGE_LABELS = { content: ['审核内容', true], auto: ['人工审核'], unverified: ['核验', true], questioned: ['重新核验'] };
+const manageButton = (w, bucket) => {
+  const [label, primary] = MANAGE_LABELS[bucket] ?? ['管理'];
+  return `<button class="btn sm${primary ? ' primary' : ' ghost'}" type="button" data-manage-work="${esc(pickId(w))}">${label}</button>`;
+};
 function adminAction(w, bucket) {
-  const id = esc(pickId(w));
-  const details = `<button class="btn sm ghost" data-review="${id}">详情</button>`;
-  if (!canDecide(w)) return details;
+  if (!canDecide(w)) return manageButton(w);
   const arena = w.arena?.state === 'in_pool' ? faceButton(w, 'arena-off') : w.arena?.state === 'off' ? faceButton(w, 'arena-on', true) : '';
-  return {
-    content: `<button class="btn sm primary" data-content="${id}">审核内容</button>`,
-    auto: `<button class="btn sm" data-content="${id}">人工审核</button>`,
-    rejected: `${w.moderation?.status === 'rejected' && canDecide(w) ? `<button class="btn sm" data-content="${id}">重新审核内容</button>` : ''}${isSenior() ? `<button class="icon-btn" data-delete="${id}" title="下架作品" aria-label="下架「${esc(w.title)}」">${icon('trash')}</button>` : ''}`,
-    unverified: `<button class="btn sm primary" data-review="${id}">核验</button>`,
-    verified: `${details}${arena}`,
-    off: `${details}${faceButton(w, 'restore', true)}`,
-    questioned: `<button class="btn sm" data-review="${id}">重新核验</button>`,
-  }[bucket] ?? '';
+  return manageButton(w, bucket) + ({
+    rejected: isSenior() ? `<button class="icon-btn" data-delete="${esc(pickId(w))}" title="下架作品" aria-label="下架「${esc(w.title)}」">${icon('trash')}</button>` : '',
+    verified: arena,
+    off: faceButton(w, 'restore', true),
+  }[bucket] ?? '');
 }
 
 // questions: questions not in the public catalogue, for titles and review state.
@@ -249,12 +249,13 @@ function editWork(ctx, w) {
   });
 }
 
-async function removeWork(w, { admin, onChanged }) {
+// Authors take down their own uploads; staff use the withdrawal dialog of the 管理作品 sheet.
+async function removeWork(w) {
   const owner = accountKey();
   const verified = w.status === 'verified';
   const ok = await confirmDialog({
     title: '下架这件作品？',
-    message: `「${w.title}」会从展厅和盲评中下架。${verified ? '已计入的盲评票继续保留在榜单中；' : ''}没有对局记录的作品会同时删除文件。${admin ? '操作会记入审核记录。' : ''}`,
+    message: `「${w.title}」会从展厅和盲评中下架。${verified ? '已计入的盲评票继续保留在榜单中；' : ''}没有对局记录的作品会同时删除文件。`,
     confirm: '下架',
     danger: true,
   });
@@ -262,7 +263,6 @@ async function removeWork(w, { admin, onChanged }) {
   try {
     await api(`works/${encodeURIComponent(w.task)}/${encodeURIComponent(w.id)}`, { method: 'DELETE' });
     if (owner !== accountKey()) return true;
-    onChanged?.();
     toast('作品已下架');
     await refreshPlatform('delete');
     return true;
@@ -642,7 +642,7 @@ function mine(root, ctx) {
     const button = e.target.closest('[data-delete]');
     if (!button) return;
     const work = state.works?.find((w) => pickId(w) === button.dataset.delete);
-    if (work) await removeWork(work, { admin: false });
+    if (work) await removeWork(work);
   };
   draw();
   const loading = load();
@@ -661,284 +661,19 @@ function mine(root, ctx) {
 }
 
 // ---- review queue -----------------------------------------------------------------------------
-function trialRows(trial) {
-  if (!trial || trial.loaded === undefined) return '<li class="check is-info"><span><b>试加载</b>没有记录</span></li>';
-  const rows = [
-    trial.loaded ? ['ok', '页面载入', `${((trial.loadMs ?? 0) / 1000).toFixed(1)} 秒`] : ['fail', '页面载入', '作者提交时页面未完成载入'],
-    trial.errors ? ['warn', '脚本错误', `${trial.errors} 条：${trial.errorSamples?.[0] ?? ''}`] : ['ok', '脚本错误', '没有'],
-    trial.failedResources?.length ? ['warn', '资源加载', trial.failedResources.join('、')] : ['ok', '资源加载', '全部载入'],
-    trial.blocked?.length ? ['warn', '外部请求', `被拦截：${trial.blocked.join('、')}`] : ['ok', '外部请求', '没有被拦截的请求'],
-    trial.canvases || trial.media || trial.words > 20 ? ['ok', '画面内容', trial.canvases ? `${trial.canvases} 个画布` : '有可见内容'] : ['warn', '画面内容', '可能是空白页面'],
-  ];
-  return rows.map(([state, label, detail]) => `<li class="check is-${state}">${icon(state === 'ok' ? 'check' : state === 'fail' ? 'close' : 'alert')}<span><b>${esc(label)}</b>${esc(detail)}</span></li>`).join('');
-}
-
-// Admins use the upload fields, but may save incomplete records or reject them.
-// Compare form values to the last save so untouched legacy blanks stay untouched.
-function reviewEditor(form, task, w) {
-  let saved = readWorkFields(form, task, { requireComplete: false }).body ?? {};
-  form.addEventListener('change', (event) => onWorkFieldChange(form, event.target));
-  return {
-    collect(requireComplete = false) {
-      const { body, error } = readWorkFields(form, task, { requireComplete });
-      if (!body) throw new Error(error);
-      const meta = Object.fromEntries(Object.entries(body).filter(([key, value]) => value !== saved[key]));
-      // Model and Harness alternatives are one choice; send their full new identity.
-      for (const keys of [['modelId', 'modelName', 'vendor'], ['harnessId', 'harnessOther']]) {
-        if (keys.some((key) => Object.hasOwn(meta, key))) {
-          for (const key of keys) if (Object.hasOwn(body, key)) meta[key] = body[key];
-        }
-      }
-      return meta;
-    },
-    async save(meta) {
-      const values = readWorkFields(form, task, { requireComplete: false }).body;
-      const changed = await saveMeta(w, meta);
-      saved = values;
-      return changed;
-    },
-  };
-}
-// Saves the changed fields of a dialog's form; returns whether anything was sent.
-async function saveMeta(w, meta) {
-  if (!Object.keys(meta).length) return false;
+// Gallery pages open the same sheet as the review queue; saving refreshes the catalog.
+export async function manageWork(ctx, task, id) {
   const owner = accountKey();
-  const { work } = await api(`admin/works/${encodeURIComponent(w.task)}/${encodeURIComponent(w.id)}/meta`, { method: 'POST', body: meta });
-  Object.assign(w, work);
-  if (owner === accountKey()) updateRememberedReviewWork(w);
-  return true;
-}
-
-// Save information fixes before the decision; only verification needs a complete record.
-export function openReview(ctx, w, { questions = [], onChanged, onDecided } = {}) {
-  const owner = accountKey();
-  const task = ctx.DATA.tasks.find((t) => t.id === w.task) ?? questions.find((q) => q.id === w.task);
-  // An unregistered model without a declared vendor shows what its name suggests.
-  const guess = w.model || w.vendor ? '' : ctx.modelOf({ modelName: w.modelName }).vendor;
-  // Most works here are not in the gallery yet; those only open their preview.
-  const shown = ctx.inGallery(w.task, w.id);
-  const sheet = openDialog({
-    title: '核验作品',
-    className: 'review-sheet',
-    body: `<div class="review">
-      <div class="review-facts">
-        <div class="review-head">${thumb(ctx, w, { link: shown })}<div><h3 data-i18n-ignore>${esc(w.title)}</h3><p class="result-model">${statusBadge(w.status, { always: true })}<span data-i18n-ignore>${esc(task?.title ?? w.task)}</span></p>
-          <div class="actions"><a class="btn sm" href="${esc(w.scene)}" target="_blank" rel="noopener">打开作品${icon('arrow')}</a>${shown ? `<a class="btn sm" href="#/${esc(w.task)}/${esc(w.id)}">在展厅中查看</a>` : ''}</div></div></div>
-        <dl class="facts">
-          <div><dt>发布者</dt><dd>${publisherHtml(ctx, w)}${w.addedAt ? ` · ${timeHtml(w.addedAt)}` : ''}</dd></div>
-          <div><dt>声明的模型</dt><dd>${esc(w.modelName)}${w.vendor ? ` · ${esc(w.vendor)}` : ''}${w.model ? '' : `（未收录${guess ? `，按名称推断为 ${esc(guess)}` : ''}，可在数据仓注册表补录）`}</dd></div>
-          <div><dt>推理档位</dt><dd>${esc(w.effort || '默认 / 未设置')}</dd></div>
-          <div><dt>Harness</dt><dd>${ctx.harnessOf(w)?.name ? `<span data-i18n-ignore>${esc(ctx.harnessOf(w).name)}</span>` : '未注明'}</dd></div>
-          <div><dt>服务商</dt><dd>${esc(ctx.providerOf(w)?.name ?? '未注明')}</dd></div>
-          <div><dt>作者原始声明</dt><dd>${esc(w.tool || '未注明')}</dd></div>
-          ${w.files ? `<div><dt>文件</dt><dd>${esc(w.sourceName ?? '')} · ${w.files} 个 · ${formatBytes(w.bytes)} · 入口 ${esc(w.root ? `${w.root}/` : '')}${esc(w.entry ?? '')}</dd></div>` : ''}
-          ${w.reviewer ? `<div><dt>上次核验</dt><dd><span data-i18n-ignore>${esc(w.reviewer)}</span> · ${timeHtml(w.reviewedAt)}</dd></div>` : ''}
-        </dl>
-        ${w.summary ? `<p class="review-text" data-i18n-ignore>${esc(w.summary)}</p>` : ''}
-        <h4>生成说明</h4><p class="review-text">${w.note ? `<span data-i18n-ignore>${esc(w.note)}</span>` : '<span class="muted">作者没有填写。</span>'}</p>
-        ${w.checks ? `<h4>上传检查</h4><ul class="checks">${w.checks.map((c) => `<li class="check is-${c.state}">${icon(c.state === 'ok' ? 'check' : c.state === 'info' ? 'guide' : 'alert')}<span><b>${esc(c.label)}</b>${esc(c.detail)}</span></li>`).join('')}</ul>` : ''}
-        ${w.trial ? `<h4>作者浏览器中的试加载</h4><ul class="checks">${trialRows(w.trial)}</ul>` : ''}
-      </div>
-      <form class="review-form" novalidate>
-        ${held(w) ? `<div class="review-blocked">${icon('alert')}<p>内容审核还没通过，通过后才能核验。</p><button type="button" class="btn sm primary" data-open-content${canDecide(w) ? '' : ' disabled'}>审核内容</button></div>` : ''}
-        <details class="review-meta" open><summary>作品信息<small>与上传表单一致，必填项补齐后才能通过核验</small></summary>
-          ${workFieldsHtml(ctx, task, w, { expanded: true })}
-          <div class="review-meta-actions"><button type="button" class="btn sm" data-save-meta>只保存信息</button></div>
-        </details>
-        <p class="fine">${w.status === 'verified' ? `<span>现在：</span>${doneHtml(w)}` : '通过后公开到展览馆；单轮生成且无人工介入的作品同时进入盲评。'}</p>
-        ${w.status === 'verified' ? '' : '<label class="field"><span class="field-label"><input type="checkbox" name="toInbox"> 娱乐作品（进竞技场收件箱）</span><small>勾选后不进展览馆，也不进任何池子</small></label>'}
-        <label class="field"><span class="field-label">存疑原因<small>标记存疑时必填，作者与访客都能看到</small></span><textarea data-i18n-ignore class="input" name="reason" rows="3" maxlength="500">${esc(w.status === 'questioned' ? w.reason : '')}</textarea></label>
-        <p class="form-error" role="alert"></p>
-        ${canDecide(w) ? '' : `<div class="review-blocked">${icon('alert')}<p>需要管理员权限</p></div>`}
-        <div class="sheet-actions">
-          ${isSenior() ? `<button type="button" class="btn danger ghost" data-remove>${icon('trash')}下架</button>` : ''}
-          <span class="spacer"></span>
-          ${canDecide(w) && w.status === 'verified' && faceOn(w) ? '<button type="button" class="btn ghost" data-decide="off">撤下</button>' : ''}
-          ${canDecide(w) ? `<button type="button" class="btn" data-decide="questioned">${icon('alert')}标记存疑</button>
-          ${w.status === 'verified' ? '' : `<button type="button" class="btn primary" data-decide="verified"${held(w) ? ' disabled' : ''}>${icon('check')}通过核验</button>`}` : ''}
-        </div>
-      </form>
-    </div>`,
-  });
-  const form = $('form', sheet.el);
-  const editor = reviewEditor(form, task, w);
-  sheet.el.addEventListener('click', async (e) => {
-    if (e.target.closest('a[href^="#"]')) { sheet.close(); return; }
-    if (e.target.closest('[data-open-content]') && canDecide(w)) { sheet.close(); openContent(ctx, w, { questions, onChanged }); return; }
-    const decide = e.target.closest('[data-decide]');
-    if (e.target.closest('[data-remove]')) {
-      if (await removeWork(w, { admin: true, onChanged: () => onChanged?.(w) })) sheet.close();
-      return;
-    }
-    const error = $('.form-error:not(.field-error)', form);
-    if (e.target.closest('[data-save-meta]')) {
-      const button = e.target.closest('[data-save-meta]');
-      error.textContent = '';
-      button.disabled = true;
-      try {
-        const saved = await editor.save(editor.collect());
-        if (owner !== accountKey()) { sheet.close(); return; }
-        if (saved) onChanged?.(w);
-        toast(saved ? `已保存：${w.title}` : '信息没有改动');
-        await refreshPlatform('review');
-      } catch (err) {
-        error.textContent = err.message;
-      }
-      button.disabled = false;
-      return;
-    }
-    if (!decide || !canDecide(w)) return;
-    const status = decide.dataset.decide;
-    if (status === 'off') {
-      $$('[data-decide]', form).forEach((b) => { b.disabled = true; });
-      try {
-        const { work } = await setFaces(w.task, w.id, FACE_ACTIONS.hide[1]);
-        if (owner !== accountKey()) { sheet.close(); return; }
-        Object.assign(w, work);
-        updateRememberedReviewWork(w);
-        onChanged?.(w);
-        sheet.close();
-        toast(`已撤下：${w.title}`);
-        await refreshPlatform('review');
-      } catch (error) {
-        $('.form-error:not(.field-error)', form).textContent = error.message;
-        $$('[data-decide]', form).forEach((b) => { b.disabled = false; });
-      }
-      return;
-    }
-    let body, meta;
-    try {
-      if (status === 'questioned' && !form.reason.value.trim()) throw new Error('标记存疑时请写明原因，作者和访客都会看到');
-      meta = editor.collect(status === 'verified');
-      body = { status, reason: status === 'questioned' ? form.reason.value : '' };
-      const toInbox = form.elements.namedItem('toInbox');
-      if (status === 'verified' && toInbox) body.entertainment = toInbox.checked;
-    } catch (err) {
-      error.textContent = err.message;
-      $('.review-meta', form).open = true;
-      return;
-    }
-    $$('[data-decide]', form).forEach((b) => { b.disabled = true; });
-    try {
-      if (await editor.save(meta)) onChanged?.(w);
-      if (owner !== accountKey()) { sheet.close(); return; }
-      const { work } = await api(`works/${encodeURIComponent(w.task)}/${encodeURIComponent(w.id)}/review`, { method: 'POST', body });
-      Object.assign(w, work);
-      if (owner !== accountKey()) { sheet.close(); return; }
-      updateRememberedReviewWork(w);
-      onChanged?.(w);
-      sheet.close();
-      const note = onDecided?.() ?? '';
-      toast(`已${{ verified: '通过核验', questioned: '标记存疑' }[body.status]}：${w.title}${note}`);
-      await refreshPlatform('review');
-    } catch (error) {
-      $('.form-error:not(.field-error)', form).textContent = error.message;
-      $$('[data-decide]', form).forEach((b) => { b.disabled = false; });
-    }
-  });
-}
-
-// Content review: approving releases the work for verification, rejecting keeps it hidden with a reason
-// the author reads, and a retry sends it through the automatic check again.
-function openContent(ctx, w, { questions = [], onChanged, onDecided } = {}) {
-  const owner = accountKey();
-  const m = w.moderation ?? {};
-  const listed = ctx.DATA.tasks.find((t) => t.id === w.task);
-  const task = listed ?? questions.find((q) => q.id === w.task);
-  const source = m.source === 'human' ? `人工 · ${m.reviewer ?? ''}` : m.status === 'pending' ? '自动审核进行中' : `自动 · ${m.model ?? '6 Luna'}`;
-  const sheet = openDialog({
-    title: '审核内容',
-    className: 'review-sheet',
-    body: `<div class="review">
-      <div class="review-facts">
-        <div class="review-head">${thumb(ctx, w, { link: false })}<div><h3 data-i18n-ignore>${esc(w.title)}</h3><p class="result-model">${moderationBadge(m)}<span data-i18n-ignore>${esc(task?.title ?? w.task)}</span></p>
-          <div class="actions"><a class="btn sm" href="${esc(w.scene)}" target="_blank" rel="noopener">打开作品${icon('arrow')}</a></div></div></div>
-        <dl class="facts">
-          <div><dt>发布者</dt><dd>${publisherHtml(ctx, w)}${w.addedAt ? ` · ${timeHtml(w.addedAt)}` : ''}</dd></div>
-          <div><dt>审核来源</dt><dd>${esc(source)}</dd></div>
-          <div><dt>结论</dt><dd>${m.reason ? `<span data-i18n-ignore>${esc(m.reason)}</span>` : '暂无'}</dd></div>
-          ${m.categories?.length ? `<div><dt>风险类别</dt><dd>${esc(riskLabels(m.categories).join('、'))}</dd></div>` : ''}
-          ${m.error ? `<div><dt>未完成原因</dt><dd data-i18n-ignore>${esc(m.error)}</dd></div>` : ''}
-        </dl>
-        ${listed ? '' : '<p class="fine">这是新题目的示例结果：题目和内容通过审核后，结果才会进入核验。</p>'}
-      </div>
-      <form class="review-form" novalidate>
-        <p class="fine">这一步只看能否公开：违法、色情、仇恨、诈骗、恶意脚本等。作品质量和生成信息在「核验」里判断。</p>
-        <details class="review-meta" open><summary>作品信息<small>可补充或纠正信息，内容通过后仍需核验</small></summary>
-          ${workFieldsHtml(ctx, task, w, { expanded: true })}
-          <div class="review-meta-actions"><button type="button" class="btn sm" data-save-meta>只保存信息</button></div>
-        </details>
-        <label class="field"><span class="field-label">理由<small>拒绝时必填，作者会看到</small></span><textarea data-i18n-ignore class="input" name="reason" rows="3" maxlength="500"></textarea></label>
-        <p class="form-error" role="alert"></p>
-        <div class="sheet-actions">
-          ${canDecide(w) && platform.site.contentModeration && platform.site.autoModeration !== false && m.status !== 'pending' ? '<button type="button" class="btn ghost" data-content-act="retry">重新自动审核</button>' : ''}
-          <span class="spacer"></span>
-          ${!canDecide(w) ? '<span class="fine">需要管理员权限</span>' : `${m.status === 'rejected' ? '' : `<button type="button" class="btn danger" data-content-act="rejected">${icon('close')}拒绝</button>`}
-          <button type="button" class="btn primary" data-content-act="approved">${icon('check')}内容通过</button>`}
-        </div>
-      </form>
-    </div>`,
-  });
-  const form = $('form', sheet.el);
-  const editor = reviewEditor(form, task, w);
-  sheet.el.addEventListener('click', async (e) => {
-    const error = $('.form-error:not(.field-error)', form);
-    const save = e.target.closest('[data-save-meta]');
-    if (save) {
-      error.textContent = '';
-      save.disabled = true;
-      try {
-        const saved = await editor.save(editor.collect());
-        if (owner !== accountKey()) { sheet.close(); return; }
-        if (saved) onChanged?.(w);
-        toast(saved ? `已保存：${w.title}` : '信息没有改动');
-        await refreshPlatform('review');
-      } catch (err) {
-        error.textContent = err.message;
-      }
-      save.disabled = false;
-      return;
-    }
-    const act = e.target.closest('[data-content-act]')?.dataset.contentAct;
-    if (!act || !canDecide(w)) return;
-    const reason = form.reason.value.trim();
-    error.textContent = '';
-    if (act === 'rejected' && !reason) { error.textContent = '请写明拒绝理由'; form.reason.focus(); return; }
-    let meta;
-    try {
-      meta = editor.collect();
-    } catch (err) {
-      error.textContent = err.message;
-      $('.review-meta', form).open = true;
-      return;
-    }
-    $$('[data-content-act]', form).forEach((b) => { b.disabled = true; });
-    const path = `works/${encodeURIComponent(w.task)}/${encodeURIComponent(w.id)}/moderation`;
-    try {
-      if (await editor.save(meta)) onChanged?.(w);
-      if (owner !== accountKey()) { sheet.close(); return; }
-      const { work } = act === 'retry' ? await api(`${path}/retry`, { method: 'POST' })
-        : await api(path, { method: 'POST', body: { status: act, reason: reason || '人工复核通过' } });
-      Object.assign(w, work);
-      if (owner !== accountKey()) { sheet.close(); return; }
-      updateRememberedReviewWork(w);
-      onChanged?.(w);
-      sheet.close();
-      const note = onDecided?.() ?? '';
-      toast(`${{ retry: '已重新提交自动审核', approved: listed ? '内容已通过，转入核验' : '内容已通过', rejected: '内容已拒绝，作者会看到理由' }[act]}：${w.title}${note}`);
-      await refreshPlatform('review');
-    } catch (err) {
-      error.textContent = err.message;
-      $$('[data-content-act]', form).forEach((b) => { b.disabled = false; });
-    }
-  });
+  const data = await api(`admin/works/${encodeURIComponent(task)}/${encodeURIComponent(id)}`);
+  if (owner !== accountKey()) return;
+  openWorkManagement(ctx, { ...ctx.packagedWork(task, id), ...data.work }, { questions: data.question ? [data.question] : [], audit: data.audit ?? [] });
 }
 
 const questionWaiting = (q) => ['pending', 'review'].includes(q.moderation?.status);
 
 // A sample result sent with a new question; its content is reviewed right here, before the question.
 function sampleRow(w) {
-  return `<li>${esc(w.modelName)}${w.effort ? ` · ${esc(w.effort)}` : ''} · ${esc(w.title)}${moderationBadge(w.moderation, HELD.work[w.moderation?.status])}${w.scene ? `<a class="text-link" href="${esc(w.scene)}" target="_blank" rel="noopener">预览结果${icon('arrow')}</a>` : ''}${held(w) ? `<button class="btn sm${w.moderation.status === 'review' ? ' primary' : ''}" data-content="${esc(pickId(w))}">审核内容</button>` : ''}</li>`;
+  return `<li>${esc(w.modelName)}${w.effort ? ` · ${esc(w.effort)}` : ''} · ${esc(w.title)}${moderationBadge(w.moderation, HELD.work[w.moderation?.status])}${w.scene ? `<a class="text-link" href="${esc(w.scene)}" target="_blank" rel="noopener">预览结果${icon('arrow')}</a>` : ''}${manageButton(w, { review: 'content', pending: 'auto' }[w.moderation?.status])}</li>`;
 }
 
 // For a question its author resubmitted: the last decision and what changed since.
@@ -1146,12 +881,12 @@ function editQuestion(q, works = [], current = () => true) {
 
 const REVIEW_SUMMARY = {
   questions: '题目只能人工审核，通过后进入题库并开放投稿。确认提示词是一项具体、可比较的生成任务；拒绝时写明理由，作者会看到。示例结果的内容可以在题目里直接审核。',
-  content: '只判断能否公开。自动审核没能确定的投稿在这里由人决定：通过后转入「核验」，拒绝时写明理由，作者会看到。针对审查模型的提示词注入会被自动拒绝、不进这里；要复查或改判，到「已处理」的「机审拒绝」「疑似注入」。',
+  content: '只判断能否公开。自动审核没能确定的投稿在这里由人决定：通过后转入「作品核验」，拒绝时写明理由，作者会看到。针对审查模型的提示词注入会被自动拒绝、不进这里；要复查或改判，到「已处理」的「机审拒绝」「疑似注入」。',
   unverified: '内容已通过、还没核验的投稿，最早的在前。核对能否运行、是否符合题目、生成信息是否可信。通过即公开到展览馆，单轮生成且无人工介入的同时进入盲评；无法核实的标记存疑并写明原因。',
-  done: '核验过的作品，每行写明现在在哪里显示，按钮就是下一步。存疑与拒绝的原因对作者可见。',
+  done: '已有结论的作品，每行写明现在在哪里显示。需要改信息或改判时点「管理」；存疑与拒绝的原因对作者可见。',
   log: '最近的审核与管理操作。',
   catalog: '站内的全部题目：发布者、公开状态和作品情况。可以编辑、开关投稿、指定封面、撤下或恢复；已有投票的题目不能删除。',
-  works: '查找、编辑作品信息，分别管理展览馆与盲评展示。审核决定在作品详情中单独处理；保存信息不会自动通过审核。',
+  works: '查找站内任意作品。信息、展示设置和审核结论都在「管理」里处理；「保存修改」不改变审核结论。',
   members: '站内的全部账号：角色、邮箱和参与情况。可以把成员设为普通或高级管理员，也可以撤销；自己和服务器固定的账号除外。',
 };
 const WORK_FILTERS = { all: '全部', public: '已公开', content: '内容审核中', unverified: '待核验', questioned: '存疑', off: '已撤下', rejected: '已拒绝' };
@@ -1160,7 +895,7 @@ const REVIEW_EMPTY = { questions: '没有待审核的题目', content: '没有�
 // Batch decisions per queue: [status, button, done, what it means]. Each item succeeds or fails on its own.
 const BULK = {
   content: { path: 'admin/works/batch-moderation', unit: '件', actions: [
-    ['approved', '内容通过', '内容已通过', '内容放行后转入「核验」；新题目的示例结果等题目通过后再进入。'],
+    ['approved', '内容通过', '内容已通过', '内容放行后转入「作品核验」；新题目的示例结果等题目通过后再进入。'],
     ['rejected', '拒绝', '内容已拒绝', '作品不会公开，作者会看到理由。']] },
   unverified: { path: 'admin/works/batch-review', unit: '件', actions: [
     ['verified', '通过核验', '已通过核验', '通过核验即公开到展览馆，单轮生成且无人工介入的同时进入盲评。'],
@@ -1299,7 +1034,7 @@ function review(root, ctx) {
         const { bucket, doneKey } = advance;
         advance = null;
         const next = queue(bucket).find((w) => pickId(w) !== doneKey && canDecide(w));
-        if (next) void (bucket === 'content' ? openHeld : open)(next, bucket);
+        if (next) void open(next, bucket);
       }
     })();
     return loadingRequest;
@@ -1376,7 +1111,7 @@ function review(root, ctx) {
     const taskTitles = new Map([...ctx.DATA.tasks, ...state.questionChoices, ...state.questions].map((t) => [t.id, t.title]));
     for (const w of state.works ?? []) if (!taskTitles.has(w.task)) taskTitles.set(w.task, w.task);
     const options = (items, current) => items.map(([id, label]) => `<option value="${esc(id)}"${id === current ? ' selected' : ''}>${esc(label)}</option>`).join('');
-    return `<div class="work-management"><div class="work-manage-heading"><h3>全部作品<span>${state.scopeTotal}</span></h3><p>信息、核验与展示状态分别管理</p></div>
+    return `<div class="work-management"><div class="work-manage-heading"><h3>全部作品<span>${state.scopeTotal}</span></h3><p>信息、审核与展示设置都在「管理」里处理</p></div>
       <div class="work-manage-tools"><label class="collection-search">${icon('search')}<input type="search" data-managed-search aria-label="搜索作品、模型或发布者" placeholder="搜索作品、模型或发布者" value="${esc(state.managed.query)}"></label>
         <select name="task" data-managed-select aria-label="按题目筛选">${options([['', '全部题目'], ...taskTitles], state.managed.task)}</select>
         <select name="arena" data-managed-select aria-label="按盲评状态筛选">${options(Object.entries(ARENA_FILTERS), state.managed.arena)}</select>
@@ -1453,7 +1188,11 @@ function review(root, ctx) {
     const questionTitles = new Map([...ctx.DATA.tasks, ...state.questionChoices, ...questions].map((q) => [q.id, q.title]));
     const rows = (bucket) => pageItems(queue(bucket), bucket).map((w) => workRow(ctx, w, { bucket: bucket === 'done' ? w.bucket ?? reviewBucket(ctx, w, questions) : bucket, questions,
       picked: bucket === tab && ids.includes(pickId(w)) ? state.picked.has(pickId(w)) : undefined })).join('');
-    const empty = (text) => `<div class="board-empty"><p class="board-empty-title">${text}</p></div>`;
+    // An empty queue points to the next one that still has work.
+    const count = (id) => state.counts?.[id] ?? platform.review?.[id];
+    const nextQueue = Object.hasOwn(todo, tab) ? Object.keys(todo).find((id) => id !== tab && count(id) > 0) : undefined;
+    const empty = (text) => `<div class="board-empty review-empty"><p class="board-empty-title">${text}</p>${nextQueue ? `<p>其他队列还有待处理的项目。</p>
+      <a class="btn sm" href="#/review/${nextQueue}"><span>${todo[nextQueue]}</span><span class="review-count is-due">${count(nextQueue)}</span>${icon('right')}</a>` : ''}</div>`;
     // A logged work links to its gallery page, or to its preview while it is not in the gallery.
     const auditWork = (w, id) => !w ? `<span class="muted">${esc(id)}（已删除）</span>`
       : ctx.inGallery(w.task, w.id) ? `<a href="#/${esc(w.task)}/${esc(w.id)}" data-i18n-ignore>${esc(w.title)}</a>`
@@ -1474,7 +1213,7 @@ function review(root, ctx) {
     } else if (tab === 'content') {
       const waiting = rows('content'), auto = rows('auto');
       list = `${waiting ? `${bulk}<div class="work-list">${waiting}</div>${pagination(queue('content'), 'content')}` : empty(REVIEW_EMPTY.content)}
-        ${auto ? `<h3 class="review-subhead">自动审核中 · ${state.autoTotal}<small>完成后会自动转入「核验」或回到这里，也可以提前人工审核</small></h3><div class="work-list is-muted">${auto}</div>${pagination(queue('auto'), 'auto')}` : ''}`;
+        ${auto ? `<h3 class="review-subhead">自动审核中 · ${state.autoTotal}<small>完成后会自动转入「作品核验」或回到这里，也可以提前人工审核</small></h3><div class="work-list is-muted">${auto}</div>${pagination(queue('auto'), 'auto')}` : ''}`;
     } else if (tab === 'done') {
       const chips = `<div class="chips review-filters">${Object.entries(DONE_FILTERS).map(([id, text]) => `<button class="chip${id === state.filter ? ' on' : ''}" type="button" data-filter="${id}" aria-pressed="${id === state.filter}"><span>${text}</span> · ${filterCount(id)}</button>`).join('')}</div>`;
       const shown = rows('done');
@@ -1483,19 +1222,32 @@ function review(root, ctx) {
       const shown = rows(tab);
       list = shown ? `${bulk}<div class="work-list">${shown}</div>${pagination(queue(tab))}` : empty(REVIEW_EMPTY[tab]);
     }
-    const link = ([id, text], counted) => `<a href="#/review/${id}"${id === tab ? ' aria-current="page"' : ''}>${text}${counted && state.works !== null ? `<span>${tabCount(id)}</span>` : ''}</a>`;
+    // One row of tabs: the queues with what is waiting, then what has been decided, then management.
+    const link = ([id, text], counted) => {
+      const n = counted ? count(id) : undefined;
+      return `<a href="#/review/${id}"${id === tab ? ' aria-current="page"' : ''}><span>${text}</span>${n === undefined ? '' : `<span class="review-count${n ? ' is-due' : ''}">${n}</span>`}</a>`;
+    };
+    const groups = [Object.entries(todo).map((entry) => link(entry, true)), Object.entries(DONE_TABS).map((entry) => link(entry, false)),
+      Object.entries(manage).map((entry) => link(entry, false))].filter((group) => group.length);
+    const due = Object.keys(todo).map(count);
+    const caption = due.every((n) => n === undefined) ? '' : due.some((n) => n > 0) ? `<span class="collection-caption">待处理 ${due.reduce((sum, n) => sum + (n ?? 0), 0)} 项</span>`
+      : '<span class="collection-caption">没有待处理的项目</span>';
+    // A failed first read replaces the list; a failed refresh keeps the last list under a notice.
+    const failure = !state.error ? '' : state.works === null
+      ? `<div class="board-empty review-error" role="alert">${icon('alert')}<p class="board-empty-title">审核列表没有载入</p><p>${esc(state.error)}</p><button type="button" class="btn sm" data-review-retry>${icon('reload')}重试</button></div>`
+      : `<div class="review-load-error" role="alert">${icon('alert')}<span>${esc(state.error)}</span><button type="button" class="btn sm ghost" data-review-retry>重试</button></div>`;
     root.innerHTML = `${ctx.pageStart({ ...ACCOUNT, section: 'me', heading: '审核', nav: accountNav(ctx, 'review'),
-      crumbs: [{ text: '个人中心', href: '#/me' }, { text: '审核' }],
-      caption: `<nav class="review-nav" aria-label="审核分类">
-        <div class="seg review-tabs"><span class="seg-caption">待处理</span>${Object.entries(todo).map((entry) => link(entry, true)).join('')}</div>
-        <div class="seg review-tabs"><span class="seg-caption">已处理</span>${Object.entries(DONE_TABS).map((entry) => link(entry, false)).join('')}</div>
-        ${Object.keys(manage).length ? `<div class="seg review-tabs"><span class="seg-caption">管理</span>${Object.entries(manage).map((entry) => link(entry, false)).join('')}</div>` : ''}</nav>` })}
-      <section class="submission-section">
-        <p class="submission-summary">${REVIEW_SUMMARY[tab]}</p>
-        ${state.error ? `<div class="review-load-error"><p class="form-error" role="alert">${esc(state.error)}</p><button type="button" class="btn sm" data-review-retry>重试加载</button></div>` : ''}
-        ${state.works === null ? state.error ? '' : '<p class="muted">正在载入…</p>' : list}
+      crumbs: [{ text: '个人中心', href: '#/me' }, { text: '审核' }], caption: caption || '<span class="collection-caption">审核与管理</span>' })}
+      <section class="submission-section review-page">
+        <nav class="review-nav" aria-label="审核分类">${groups.map((group) => group.join('')).join('<span class="review-nav-divider" aria-hidden="true"></span>')}</nav>
+        <p class="review-hint">${REVIEW_SUMMARY[tab]}</p>
+        ${failure}
+        ${state.works === null ? state.error ? '' : '<p class="muted review-loading">正在载入…</p>' : list}
       </section>
     ${ctx.pageEnd()}`;
+    // On a narrow screen the tab row scrolls; keep the current tab in view without moving the page.
+    const tabRow = root.querySelector('.review-nav'), currentTab = tabRow?.querySelector('[aria-current]');
+    if (currentTab && tabRow.scrollWidth > tabRow.clientWidth) tabRow.scrollLeft = currentTab.offsetLeft - (tabRow.clientWidth - currentTab.offsetWidth) / 2;
     setPageTitle(['审核', ctx.DATA.title]);
     syncBulk();
     rememberPreferences();
@@ -1517,7 +1269,7 @@ function review(root, ctx) {
   const nextIn = (bucket, doneKey) => () => {
     if (!active || owner !== accountKey()) return '';
     const next = queue(bucket).find((w) => pickId(w) !== doneKey && canDecide(w));
-    if (next) { (bucket === 'content' ? openHeld : open)(next, bucket); return ''; }
+    if (next) { open(next, bucket); return ''; }
     if ((state.counts?.[bucket] ?? 0) > 0) {
       advance = { bucket, doneKey };
       void load(false, true, false, true);
@@ -1540,24 +1292,20 @@ function review(root, ctx) {
     }
     draw();
   }
-  async function showWorkDetail(work, kind, bucket, provided = null) {
-    const key = `${kind}:${pickId(work)}`;
+  // bucket: the queue the work was opened from; a verdict there opens that queue's next work.
+  async function open(work, bucket = null) {
+    const key = pickId(work);
     if (openingDetail === key) return;
     openingDetail = key;
     try {
-      const data = provided ?? await workDetail(work);
+      const data = await workDetail(work);
       if (!data || !current() || openingDetail !== key) return;
       if (data.question) detailQuestions.set(data.question.id, data.question);
       const full = mergeWork(data.work), questions = questionContext();
-      if (kind === 'manage') openWorkManagement(ctx, full, { questions, audit: data.audit ?? [], createEditor: reviewEditor,
-        onReview: () => { if (current()) open(full, null, data); }, onContent: () => { if (current()) openHeld(full, null, data); },
-        onChanged: changedWork, onRemoved: cancelLoad });
-      else (kind === 'content' ? openContent : openReview)(ctx, full, { questions, onChanged: changedWork,
-        onDecided: bucket === (kind === 'content' ? 'content' : 'unverified') ? nextIn(bucket, pickId(work)) : undefined });
+      openWorkManagement(ctx, full, { questions, audit: data.audit ?? [], onChanged: changedWork, onRemoved: cancelLoad,
+        onDecided: ['content', 'unverified'].includes(bucket) ? nextIn(bucket, key) : undefined });
     } finally { if (openingDetail === key) openingDetail = ''; }
   }
-  const open = (work, bucket, detail) => showWorkDetail(work, 'review', bucket, detail);
-  const openHeld = (work, bucket, detail) => showWorkDetail(work, 'content', bucket, detail);
   // One face switch for a row, or for every selected row of the decided list (all or none).
   let switchingFaces = false;
   async function switchFaces(action, works) {
@@ -1823,8 +1571,10 @@ function review(root, ctx) {
     if (manageWork) {
       const w = state.works?.find((item) => pickId(item) === manageWork.dataset.manageWork);
       if (!w) return;
+      // Verdicts in a queue open its next work; 全部作品 and a sample inside its question card do not.
+      const bucket = state.tab === 'works' || manageWork.closest('.review-question') ? null : reviewBucket(ctx, w, state.questions ?? []);
       manageWork.disabled = true;
-      try { await showWorkDetail(w, 'manage'); }
+      try { await open(w, bucket); }
       finally { manageWork.disabled = false; }
       return;
     }
@@ -1857,17 +1607,13 @@ function review(root, ctx) {
       return work && switchFaces(face.dataset.face, [work]);
     }
     if (await questionAction(e)) return;
-    const button = e.target.closest('[data-review], [data-content], [data-delete]');
-    const work = button && state.works?.find((w) => pickId(w) === (button.dataset.review ?? button.dataset.content ?? button.dataset.delete));
+    const button = e.target.closest('[data-delete]');
+    const work = button && state.works?.find((w) => pickId(w) === button.dataset.delete);
     if (!work) return;
-    const bucket = reviewBucket(ctx, work, state.questions ?? []);
-    // A sample reviewed inside its question card does not pull the next queued work.
     button.disabled = true;
-    try {
-      if (button.dataset.review !== undefined) await open(work, bucket);
-      else if (button.dataset.content !== undefined) await openHeld(work, button.closest('.review-question') ? null : bucket);
-      else await removeWork(work, { admin: true, onChanged: cancelLoad });
-    } finally { button.disabled = false; }
+    try { await withdrawWork(work, Boolean(ctx.packagedWork(work.task, work.id)), { isCurrent: current, onRemoved: cancelLoad }); }
+    catch (error) { if (current()) toast(error.message); }
+    finally { button.disabled = false; }
   };
   draw();
   const loading = load(true);
