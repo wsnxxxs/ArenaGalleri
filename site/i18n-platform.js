@@ -894,6 +894,8 @@ const errors = Object.fromEntries(`
 请先登录|Sign in first
 请先绑定邮箱|Link an email first
 仅高级管理员可以操作|Only senior administrators can do this
+仅审题管理员和高级管理员可以操作|Only question reviewers and senior administrators can do this
+仅高级管理员可以改判已处理的题目|Only senior administrators can change a decided question
 仅管理员可以操作|Only administrators can do this
 审核结果无效|Invalid review decision
 审核理由格式不正确|Invalid review reason format

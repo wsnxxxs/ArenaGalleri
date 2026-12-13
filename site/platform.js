@@ -108,7 +108,7 @@ function acceptMe(data) {
   platform.qualification = data.qualification ?? null;
 }
 function acceptUser(user) {
-  if ((user?.id ?? null) !== (platform.user?.id ?? null) || user?.role !== platform.user?.role || levelOf(user) !== levelOf(platform.user)) clearPrivate();
+  if ((user?.id ?? null) !== (platform.user?.id ?? null) || user?.role !== platform.user?.role || levelKey(user) !== levelKey(platform.user)) clearPrivate();
   platform.user = user ?? null;
 }
 function connectionFailure(error) {
@@ -220,7 +220,7 @@ function loadSession(request, catalogConnection, refreshActivity = false) {
       if (generation !== accountGeneration) return false;
       if (!compatibleBuild(frontendBuildInfo, data) || !Object.hasOwn(data, 'user')
         || (data.user !== null && !data.user?.id)) throw new Error('Invalid platform response');
-      const identityChanged = (data.user?.id ?? null) !== (platform.user?.id ?? null) || data.user?.role !== platform.user?.role || levelOf(data.user) !== levelOf(platform.user);
+      const identityChanged = (data.user?.id ?? null) !== (platform.user?.id ?? null) || data.user?.role !== platform.user?.role || levelKey(data.user) !== levelKey(platform.user);
       acceptUser(data.user);
       acceptMe(data);
       if (Object.hasOwn(data, 'review')) platform.review = data.review;
@@ -267,7 +267,7 @@ async function readPlatform(buildInfo, request, bootstrap = false) {
     if (data === MISMATCH) { platform.available = false; platform.mismatch = true; return false; }
     if (!acceptCatalog(data, buildInfo)) return false;
     if (bootstrap && generation === accountGeneration) {
-      const identityChanged = (data.user?.id ?? null) !== (platform.user?.id ?? null) || data.user?.role !== platform.user?.role || levelOf(data.user) !== levelOf(platform.user);
+      const identityChanged = (data.user?.id ?? null) !== (platform.user?.id ?? null) || data.user?.role !== platform.user?.role || levelKey(data.user) !== levelKey(platform.user);
       acceptUser(data.user);
       acceptMe(data);
       platform.review = data.review ?? null;
@@ -497,8 +497,10 @@ export const injected = (moderation) => Boolean(moderation?.categories?.includes
 // Senior admins run the site; both staff roles may review and verify their own works.
 export const ROLE_LABELS = { admin: '高级管理员', moderator: '普通管理员', user: '成员' };
 // Levels: 0 member, 1 certified member, 2 moderator, 3 senior admin. Older servers send only a role.
-export const LEVEL_NAMES = ['成员', '认证成员', '普通管理员', '高级管理员'];
+export const LEVEL_NAMES = { 0: '成员', 1: '认证成员', 2: '普通管理员', '2+': '审题管理员', 3: '高级管理员' };
 export const levelOf = (user = platform.user) => (!user ? null : Number.isInteger(user.level) ? user.level : user.role === 'admin' ? 3 : user.role === 'moderator' ? 2 : 0);
+// What a badge shows. Lv2+ is a moderator who may also decide questions; its level number stays 2.
+export const levelKey = (user = platform.user) => (levelOf(user) === 2 && user.questionReview ? '2+' : levelOf(user));
 // "Lv1" in the mono badge, then the name: levels belong to the ink palette, never the red pen.
 export const levelBadge = (level, { name = true } = {}) => `<span class="badge level" aria-hidden="true">Lv${level}</span>${name ? `<span class="level-name">${LEVEL_NAMES[level]}</span>` : ''}`;
 export const levelText = (level) => `Lv${level} ${LEVEL_NAMES[level]}`;
@@ -506,12 +508,13 @@ export const levelText = (level) => `Lv${level} ${LEVEL_NAMES[level]}`;
 export const can = (name, user = platform.user) => Boolean(user && (user.capabilities ? user.capabilities[name] : name === 'canTakeQualificationExam' ? levelOf(user) === 0 : true));
 export const isStaff = (user = platform.user) => user?.role === 'admin' || user?.role === 'moderator';
 export const isSenior = (user = platform.user) => user?.role === 'admin';
+export const canReviewQuestions = (user = platform.user) => isSenior(user) || Boolean(user?.capabilities?.canReviewQuestions);
 export const canDecide = () => platform.sessionReady && isStaff();
 // Staff permissions are separate from public authorship.
 export const byStaff = (item) => (item?.author?.role ?? 'admin') !== 'user';
 // Packaged items have no personal publisher; uploaded works keep their author's name.
 export const bySite = (item) => byStaff(item) && !item?.author?.name;
-// Questions are always reviewed by a person, so a pending one waits for a senior admin.
+// Questions are always reviewed by a person: a senior admin or a Lv2+ reviewer.
 export const QUESTION_LABELS = { pending: '等待人工审核', rejected: '未通过' };
 // A reviewer's reason as its author reads it: the 朱批 on a rejected question, with when it was decided.
 export const reviewVerdict = (moderation, label = '审核意见') => `<div class="question-verdict"><p class="question-verdict-head">${icon('alert')}${label}${moderation.at ? `<span>· <time data-i18n-date="${esc(moderation.at)}">${esc(formatDate(moderation.at))}</time></span>` : ''}</p><p data-i18n-ignore>${esc(moderation.reason)}</p></div>`;

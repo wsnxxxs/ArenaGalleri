@@ -2,7 +2,7 @@ import { setPageTitle } from './i18n.js';
 // Personal center (#/me), and the admin review queue (#/review[/<tab>]).
 import { $, $$, brandMark, esc, formatDate, formatTime, icon, img } from './ui.js';
 import { memberChips, memberList, memberResults, membersState, openMember } from './member-management.js';
-import { accountVersion, api, apiRemembered, arenaText, autoRejected, avatarFace, byStaff, canDecide, levelBadge, levelOf, confirmDialog, injected, isSenior, isStaff, moderationBadge, openBindEmail, openDialog, platform, QUESTION_LABELS, recall, refreshPlatform, requireUser, reviewCount, reviewVerdict, riskLabels, ROLE_LABELS, setFaces, statusBadge, toast, updateRememberedReviewWork } from './platform.js';
+import { accountVersion, api, apiRemembered, arenaText, autoRejected, avatarFace, byStaff, canDecide, canReviewQuestions, levelBadge, levelKey, levelOf, confirmDialog, injected, isSenior, isStaff, moderationBadge, openBindEmail, openDialog, platform, QUESTION_LABELS, recall, refreshPlatform, requireUser, reviewCount, reviewVerdict, riskLabels, ROLE_LABELS, setFaces, statusBadge, toast, updateRememberedReviewWork } from './platform.js';
 import { effortOptions, onWorkFieldChange, readWorkFields, workFieldsHtml } from './work-fields.js';
 import { WORK_ACTIONS, openWorkManagement, withdrawWork } from './work-management.js';
 import { CATEGORIES, categoryLabel, domainsOf, matchesQuery } from './categories.js';
@@ -14,11 +14,11 @@ import { lineDiff } from './line-diff.js';
 
 // The review queue runs one pipeline: 题目审核 → 内容审核 → 作品核验. The first group only
 // counts what needs a person; the second lists what has been decided; the third manages every
-// question and work. Questions belong to senior admins; moderators manage works too.
+// question and work. Lv2+ reviewers decide waiting questions; the rest of question management is senior only.
 const TODO_TABS = { questions: '题目审核', content: '内容审核', unverified: '作品核验' };
 const DONE_TABS = { done: '已处理', log: '操作记录' };
 const MANAGE_TABS = { catalog: '全部题目', works: '全部作品', members: '全部成员' };
-const todoTabs = () => Object.fromEntries(Object.entries(TODO_TABS).filter(([id]) => id !== 'questions' || isSenior()));
+const todoTabs = () => Object.fromEntries(Object.entries(TODO_TABS).filter(([id]) => id !== 'questions' || canReviewQuestions()));
 const manageTabs = () => Object.fromEntries(Object.entries(MANAGE_TABS).filter(([id]) => id === 'works' || isSenior()));
 // Decided uploads by what they show now; each filter answers one question an admin asks.
 const DONE_FILTERS = { all: '全部', public: '已公开', noarena: '不进盲评', off: '已撤下', questioned: '存疑', rejected: '已拒绝', machine: '机审拒绝', injection: '疑似注入' };
@@ -352,7 +352,7 @@ function activityCalendar(activity) {
 function levelLine(user) {
   const level = levelOf(user);
   const since = user.levelSince ? `<time data-i18n-date="${esc(user.levelSince)}">${esc(formatDate(user.levelSince))}</time>` : '';
-  const badge = `<span class="sr">等级 ${level}</span>${levelBadge(level)}`;
+  const badge = `<span class="sr">等级 ${levelKey(user)}</span>${levelBadge(levelKey(user))}`;
   if (level === 0) {
     const doing = platform.qualification;
     return `<p class="profile-level">${badge} · <span>你的选择计入大众榜。通过资格考试可升为 Lv1：可以发起题目，选择也计入精选榜。</span> <a class="btn sm" href="#/exam">${doing ? `继续考试 ${doing.activeAnswered}/${doing.questionCount}` : '去考试'}${icon('right')}</a></p>`;
@@ -714,10 +714,10 @@ function reviewQuestionRow(ctx, q, picked) {
     </div>
     <div class="actions">
       <a class="btn sm" href="#/review/works?task=${encodeURIComponent(q.id)}">本题作品</a>
-      <button class="btn sm" data-q-edit="${esc(q.id)}">编辑</button>
+      ${isSenior() ? `<button class="btn sm" data-q-edit="${esc(q.id)}">编辑</button>` : ''}
       ${shown ? '' : `<button class="btn sm primary" data-q-decide="approved" data-q="${esc(q.id)}">通过</button>`}
       ${status === 'rejected' ? '' : `<button class="btn sm" data-q-decide="rejected" data-q="${esc(q.id)}">拒绝</button>`}
-      <button class="icon-btn" data-q-delete="${esc(q.id)}" title="删除题目" aria-label="删除「${esc(q.title)}」">${icon('trash')}</button>
+      ${isSenior() ? `<button class="icon-btn" data-q-delete="${esc(q.id)}" title="删除题目" aria-label="删除「${esc(q.title)}」">${icon('trash')}</button>` : ''}
     </div>
   </article>`;
 }
@@ -1207,7 +1207,7 @@ function review(root, ctx) {
     } else if (tab === 'questions') {
       const waiting = waitingQuestions();
       list = `${waiting.length ? `${bulk}<div class="submission-questions">${pageItems(waiting).map((q) => reviewQuestionRow(ctx, q, state.picked.has(q.id))).join('')}</div>${pagination(waiting)}` : empty(REVIEW_EMPTY.questions)}
-          <p class="fine">处理过的题目在<a href="#/review/catalog">全部题目</a>里。</p>`;
+          ${isSenior() ? '<p class="fine">处理过的题目在<a href="#/review/catalog">全部题目</a>里。</p>' : ''}`;
     } else if (tab === 'catalog') {
       list = catalogList();
     } else if (tab === 'works') {

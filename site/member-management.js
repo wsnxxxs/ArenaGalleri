@@ -1,13 +1,14 @@
 // 全部成员 for senior admins: the member list and its role sheet. The backend enforces the same rules.
 import { $, esc, formatDate, formatTime, icon } from './ui.js';
-import { api, avatarFace, levelBadge, levelOf, levelText, openDialog, platform, toast } from './platform.js';
+import { api, avatarFace, levelBadge, levelKey, levelOf, levelText, openDialog, platform, toast } from './platform.js';
 
-const FILTERS = [['all', '全部'], ['3', 'Lv3 高级管理员'], ['2', 'Lv2 普通管理员'], ['1', 'Lv1 认证成员'], ['0', 'Lv0 成员'], ['trusted', '可信成员']];
+const FILTERS = [['all', '全部'], ['3', 'Lv3 高级管理员'], ['2+', 'Lv2+ 审题管理员'], ['2', 'Lv2 普通管理员'], ['1', 'Lv1 认证成员'], ['0', 'Lv0 成员'], ['trusted', '可信成员']];
 const SORTS = { seen: '最近活跃', latest: '最新注册', oldest: '最早注册', works: '投稿最多', votes: '计票最多' };
 const DAY = 86400e3;
 // What each level may do: [text, allowed]. Levels run from the most to the least.
 const RIGHTS = {
   3: [['审核题目与作品，可以审核本人发布的', true], ['管理全部题目、全部作品，删除作品', true], ['精选题目、精选分区与资格考试', true], ['调整其他成员的等级', true], ['投稿不限量，单独发起题目不受限制', true]],
+  '2+': [['审核待审题目：通过或拒绝，可以审核本人发起的', true], ['包含 Lv2 普通管理员的全部权限', true], ['不能编辑、删除题目或改判已处理的题目', false], ['不能删除作品、调整等级', false]],
   2: [['内容审核与核验本人及他人作品，管理展示与盲评', true], ['编辑作品信息，支持本人作品的审核与展示设置', true], ['投稿不限量，发起题目不受限制', true], ['不能审核或管理题目、删除作品、调整等级', false]],
   1: [['盲评选择计入大众榜与精选榜', true], ['发起题目、投稿', true], ['待审投稿最多 8 件；已核验满 3 件且近 90 天无存疑的可信成员 20 件', true], ['不能进入审核页', false]],
   0: [['盲评选择计入大众榜', true], ['可以查看、撤回、管理已有的题目和作品', true], ['不能发起题目和上传作品，通过资格考试升为 Lv1', false], ['不能进入审核页', false]],
@@ -25,11 +26,22 @@ const CHANGES = {
   '3>1': '保存后立即失去全部管理权限，不能进入审核页。已做出的审核决定和记录保留；待审投稿按成员规则计算。保留认证成员身份，可以发起题目。',
   '2>0': '保存后立即不能进入审核页。已做出的审核决定和记录保留；待审投稿按成员规则计算。之后的选择只计入大众榜，不能再发起题目。',
   '3>0': '保存后立即失去全部管理权限，不能进入审核页。已做出的审核决定和记录保留；待审投稿按成员规则计算。之后的选择只计入大众榜，不能再发起题目。',
+  '0>2+': '保存后立即可以进入审核页，审核题目与作品、管理展示；投稿不再限量。之后的选择同时计入精选榜。',
+  '1>2+': '保存后立即可以进入审核页，审核题目与作品、管理展示；投稿不再限量。',
+  '2>2+': '保存后增加题目审核：查看待审题目，通过或拒绝。',
+  '2+>2': '保存后立即不能再审核题目，普通管理员的其他权限不变。',
+  '3>2+': '保存后立即失去题目管理、精选与资格考试、删除作品和调整等级；仍可审核待审题目，审核与核验本人及他人作品。',
+  '2+>3': '保存后增加题目管理与改判、精选与资格考试、删除作品和调整其他成员的等级。',
+  '2+>1': '保存后立即不能进入审核页。已做出的审核决定和记录保留；待审投稿按成员规则计算。保留认证成员身份，可以发起题目。',
+  '2+>0': '保存后立即不能进入审核页。已做出的审核决定和记录保留；待审投稿按成员规则计算。之后的选择只计入大众榜，不能再发起题目。',
 };
+// Lv2+ sits between Lv2 and Lv3.
+const rank = (key) => (key === '2+' ? 2.5 : key);
+const keyFrom = (value) => (value === '2+' ? value : Number(value));
 
 export const membersState = () => ({ list: null, error: '', filter: 'all', query: '', email: '', active: '', sort: 'seen', paged: false, total: 0, scopeTotal: 0, filterCounts: {} });
 
-const level = (m) => levelOf(m);
+const level = (m) => levelKey(m);
 const self = (m) => m.id === platform.user?.id;
 const lockReason = (m) => (self(m) ? '不能修改自己的等级，需由其他高级管理员调整。'
   : m.fixed ? '该账号由服务器配置 ADMIN_USERNAMES 固定为高级管理员，需先修改服务器配置。' : '');
@@ -44,7 +56,7 @@ function seen(m) {
   return days === Infinity ? '暂无活跃记录' : days < 1 / 24 ? '刚刚活跃' : days < 1 ? `${Math.round(days * 24)} 小时前活跃`
     : days < 30 ? `${Math.round(days)} 天前活跃` : `${dateHtml(m.lastSeenAt)} <span>最后活跃</span>`;
 }
-const inFilter = (m, filter) => (filter === 'all' ? true : filter === 'trusted' ? m.trusted : level(m) === Number(filter));
+const inFilter = (m, filter) => (filter === 'all' ? true : filter === 'trusted' ? m.trusted : level(m) === keyFrom(filter));
 // How far the member got with the qualification test.
 const examLine = (m) => (m.exam?.passedAt ? '通过考试' : m.exam?.attempts ? `${m.exam.attempts} 次 · 最高 ${m.exam.bestCorrect}/${m.exam.questionCount}` : '未参加');
 
@@ -70,7 +82,7 @@ function row(m) {
     ${face(m)}<div class="work-main">
       <h3><span data-i18n-ignore>${esc(m.nickname)}</span><small data-i18n-ignore>@${esc(m.name)}</small>${tags}</h3>
       <p class="work-meta"><span>注册于</span> ${dateHtml(m.createdAt)} · <span>${seen(m)}</span> · <span>${m.emailVerified ? '已绑定邮箱' : '未绑定邮箱'}</span></p>
-      <p class="work-state"><span><small>等级</small>${icon(level(m) < 2 ? 'user' : 'shield')}${levelBadge(level(m))}</span>${level(m) < 2 ? `<span${m.exam?.attempts ? '' : ' class="is-muted"'}><small>考试</small>${examLine(m)}</span>` : ''}<span${questioned ? ' class="is-issue"' : total ? '' : ' class="is-muted"'}><small>投稿</small>${total ? `${total} 件<small class="member-parts">${parts}</small>` : '0'}</span><span${m.questions ? '' : ' class="is-muted"'}><small>题目</small>${m.questions}</span><span${m.votes ? '' : ' class="is-muted"'}><small>计票</small>${m.votes}</span><span><small>待审额度</small>${quota(m)}</span></p>
+      <p class="work-state"><span><small>等级</small>${icon(levelOf(m) < 2 ? 'user' : 'shield')}${levelBadge(level(m))}</span>${levelOf(m) < 2 ? `<span${m.exam?.attempts ? '' : ' class="is-muted"'}><small>考试</small>${examLine(m)}</span>` : ''}<span${questioned ? ' class="is-issue"' : total ? '' : ' class="is-muted"'}><small>投稿</small>${total ? `${total} 件<small class="member-parts">${parts}</small>` : '0'}</span><span${m.questions ? '' : ' class="is-muted"'}><small>题目</small>${m.questions}</span><span${m.votes ? '' : ' class="is-muted"'}><small>计票</small>${m.votes}</span><span><small>待审额度</small>${quota(m)}</span></p>
     </div><div class="work-side"><button class="btn sm" type="button" data-manage-member="${esc(m.id)}">管理</button></div>
   </article>`;
 }
@@ -114,8 +126,8 @@ export function openMember(m, { audit = [], onSaved }) {
           <div><dt>投稿</dt><dd>${workTotal(m)} 件<p><span>已核验 ${verified}</span> · <span>存疑 ${questioned}</span> · <span>待审 ${pending}</span> · <span>拒绝 ${rejected}</span></p></dd></div>
           <div><dt>发起题目</dt><dd>${m.questions} 道</dd></div>
           <div><dt>盲评计票</dt><dd>${m.votes} 次</dd></div>
-          ${level(m) < 2 ? `<div><dt>资格考试</dt><dd>${m.exam?.passedAt ? `通过考试 · ${dateHtml(m.exam.passedAt)}` : examLine(m)}</dd></div>` : ''}
-          <div><dt>待审额度</dt><dd>${quota(m)}${level(m) < 2 && !m.trusted ? `<p>可信成员需已核验满 3 件且近 90 天无存疑（现在已核验 ${verified} 件）。</p>` : ''}</dd></div>
+          ${levelOf(m) < 2 ? `<div><dt>资格考试</dt><dd>${m.exam?.passedAt ? `通过考试 · ${dateHtml(m.exam.passedAt)}` : examLine(m)}</dd></div>` : ''}
+          <div><dt>待审额度</dt><dd>${quota(m)}${levelOf(m) < 2 && !m.trusted ? `<p>可信成员需已核验满 3 件且近 90 天无存疑（现在已核验 ${verified} 件）。</p>` : ''}</dd></div>
         </dl>
         <div class="actions"><a class="btn sm" href="#/review/works?q=${encodeURIComponent(m.nickname)}">在全部作品中查看${icon('right')}</a></div>
         <details><summary>等级记录 · ${log.length}</summary>
@@ -125,7 +137,7 @@ export function openMember(m, { audit = [], onSaved }) {
       <section class="member-roles">
         <h3>等级</h3><p>决定能否发起题目、选择计入哪张榜，以及能否进入审核页。</p>
         ${locked ? `<p class="role-locked">${icon('shield')}${esc(locked)}</p>` : ''}
-        ${[3, 2, 1, 0].map((role) => `<label class="role-option"><input type="radio" name="level" value="${role}"${role === level(m) ? ' checked' : ''}${locked ? ' disabled' : ''}>
+        ${[3, '2+', 2, 1, 0].map((role) => `<label class="role-option"><input type="radio" name="level" value="${role}"${role === level(m) ? ' checked' : ''}${locked ? ' disabled' : ''}>
           <span><b>${levelBadge(role)}${role === level(m) ? '<small>当前</small>' : ''}</b><ul>${RIGHTS[role].map(([text, allowed]) => `<li${allowed ? '' : ' class="is-no"'}>${esc(text)}</li>`).join('')}</ul></span></label>`).join('')}
         <div data-role-change></div>
       </section>
@@ -136,7 +148,7 @@ export function openMember(m, { audit = [], onSaved }) {
   if (locked) return;
   const submit = $('[type="submit"]', form);
   function sync() {
-    const next = Number(form.elements.level.value), down = next < level(m);
+    const next = keyFrom(form.elements.level.value), down = rank(next) < rank(level(m));
     $('[data-role-change]', form).innerHTML = next === level(m) ? ''
       : `<div class="role-change${down ? ' is-down' : ''}"><b><span data-i18n-ignore>${esc(m.nickname)}</span>：<span>${levelText(level(m))}</span> → <span>${levelText(next)}</span></b><br>${CHANGES[`${level(m)}>${next}`]}</div>`;
     submit.disabled = next === level(m);
@@ -146,7 +158,7 @@ export function openMember(m, { audit = [], onSaved }) {
   form.addEventListener('change', sync);
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const next = Number(form.elements.level.value);
+    const next = keyFrom(form.elements.level.value);
     submit.disabled = true;
     try {
       await api(`admin/users/${encodeURIComponent(m.id)}/role`, { method: 'POST', body: { level: next } });
