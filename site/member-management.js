@@ -89,7 +89,7 @@ export function memberResults(state) {
 export function memberList(state, pagination = '') {
   if (state.list === null) return state.error ? `<p class="form-error">${esc(state.error)}</p>` : '<p class="muted">正在载入成员…</p>';
   const options = (items, current) => items.map(([id, label]) => `<option value="${id}"${id === current ? ' selected' : ''}>${label}</option>`).join('');
-  return `<div class="work-management"><div class="work-manage-heading"><h3>全部成员<span>${state.paged ? state.scopeTotal : state.list.length}</span></h3><p>等级与参与情况；等级调整即时生效并记入审核记录</p></div>
+  return `<div class="work-management"><div class="work-manage-heading"><h3>全部成员<span>${state.paged ? state.scopeTotal : state.list.length}</span></h3></div>
     <div class="work-manage-tools"><label class="collection-search">${icon('search')}<input type="search" data-member-search aria-label="搜索用户名或昵称" placeholder="搜索用户名或昵称" value="${esc(state.query)}"></label>
       <select name="email" data-member-select aria-label="按邮箱筛选">${options([['', '全部邮箱状态'], ['bound', '已绑定邮箱'], ['none', '未绑定邮箱']], state.email)}</select>
       <select name="active" data-member-select aria-label="按活跃时间筛选">${options([['', '全部活跃时间'], ['week', '7 天内活跃'], ['month', '30 天内活跃'], ['idle', '超过 30 天未活跃']], state.active)}</select>

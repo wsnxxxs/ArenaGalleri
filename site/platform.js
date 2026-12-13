@@ -536,7 +536,9 @@ export function toast(message) {
   toastTimer = setTimeout(() => el.classList.remove('show'), 3200);
 }
 
-export function openDialog({ title, body, className = '', onClose }) {
+// confirmClose: for sheets that hold edits; returns what would be lost, and Esc, the backdrop
+// and × then ask before closing. close() itself never asks; it is for saves and decisions.
+export function openDialog({ title, body, className = '', onClose, confirmClose }) {
   const dialog = document.createElement('dialog');
   dialog.className = `sheet ${className}`;
   dialog.innerHTML = `<div class="sheet-in">
@@ -545,11 +547,21 @@ export function openDialog({ title, body, className = '', onClose }) {
   </div>`;
   document.body.append(dialog);
   const close = () => { if (dialog.open) dialog.close(); };
+  let asking = null;
+  // Resolves whether the sheet closed.
+  const requestClose = () => asking ?? (asking = (async () => {
+    const lost = dialog.open ? confirmClose?.() : '';
+    const leave = !lost || await confirmDialog({ title: '放弃未保存的修改？', message: lost, confirm: '放弃修改', danger: true });
+    asking = null;
+    if (leave) close();
+    return leave;
+  })());
   dialog.addEventListener('close', () => { dialog.remove(); onClose?.(); });
+  if (confirmClose) dialog.addEventListener('cancel', (e) => { e.preventDefault(); void requestClose(); });
   const fromBackdrop = backdropClick(dialog);
-  dialog.addEventListener('click', (e) => { if (fromBackdrop(e) || e.target.closest('[data-sheet-close]')) close(); });
+  dialog.addEventListener('click', (e) => { if (fromBackdrop(e) || e.target.closest('[data-sheet-close]')) void requestClose(); });
   dialog.showModal();
-  return { el: dialog, close, setTitle: (text) => { $('.sheet-head h2', dialog).textContent = text; } };
+  return { el: dialog, close, requestClose, setTitle: (text) => { $('.sheet-head h2', dialog).textContent = text; } };
 }
 
 export function confirmDialog({ title, message, confirm = '确认', danger = false }) {

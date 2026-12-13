@@ -10,8 +10,9 @@ const flagsOf = (w) => ({
   show_gallery: Boolean(w.show_gallery ?? ['show2', 'both'].includes(w.audience)),
   show_arena: Boolean(w.show_arena ?? ['show1', 'both'].includes(w.audience)),
 });
-const ACTIONS = { submit: '提交作品', verified: '通过核验', questioned: '标记存疑', unverified: '退回未验证',
-  delete: '删除作品', 'content-review': '内容审核', 'content-retry': '重新自动审核', meta: '编辑信息', 'face-settings': '调整展示设置' };
+// Audit labels for work actions; the review center's 操作记录 adds question and role actions.
+export const WORK_ACTIONS = { submit: '提交作品', verified: '通过核验', questioned: '标记存疑', unverified: '退回未验证', delete: '下架作品',
+  'delete-followup': '下架后处理', 'content-review': '内容审核', 'content-retry': '重新自动审核', meta: '编辑信息', 'face-settings': '调整展示设置' };
 // Footer verdicts per review step: [action, label, style, icon]. Negative ones sit left of 保存修改, the positive one right.
 const VERDICTS = {
   retry: ['重新自动审核', 'ghost', ''], rejected: ['拒绝', 'danger', 'close'], approved: ['内容通过', 'primary', 'check'],
@@ -120,7 +121,7 @@ export function openWorkManagement(ctx, w, { questions = [], audit = [], onChang
       `<ul class="checks">${issues.map(([state, label, detail]) => `<li class="check is-${state}">${icon(state === 'fail' ? 'close' : 'alert')}<span><b>${esc(label)}</b>${esc(detail)}</span></li>`).join('')}</ul>`,
       { open: stage === 'verify' && w.status !== 'verified' || failed > 0, tone: failed ? 'fail' : 'warn' });
   const history = !records.length ? plainRow('审核与管理记录', '<span>还没有记录</span>')
-    : foldRow('审核与管理记录', `<span>${records.length} 条</span>`, `<ol class="audit">${records.map((row) => `<li><time data-i18n-time="${esc(row.at)}">${formatTime(row.at)}</time><span class="audit-actor" data-i18n-ignore>${esc(row.actor)}</span><b>${esc(ACTIONS[row.action] ?? row.action)}</b>${row.detail ? `<span${row.action === 'face-settings' ? '' : ' data-i18n-ignore'}>${row.action === 'face-settings' ? auditDetail(row) : esc(auditDetail(row))}</span>` : ''}</li>`).join('')}</ol>`);
+    : foldRow('审核与管理记录', `<span>${records.length} 条</span>`, `<ol class="audit">${records.map((row) => `<li><time data-i18n-time="${esc(row.at)}">${formatTime(row.at)}</time><span class="audit-actor" data-i18n-ignore>${esc(row.actor)}</span><b>${esc(WORK_ACTIONS[row.action] ?? row.action)}</b>${row.detail ? `<span${row.action === 'face-settings' ? '' : ' data-i18n-ignore'}>${row.action === 'face-settings' ? auditDetail(row) : esc(auditDetail(row))}</span>` : ''}</li>`).join('')}</ol>`);
   const step = stage === 'content' ? `<h3 class="mini-heading">内容审核</h3>
       <p class="fine"><span>这一步只看能否公开：违法、色情、仇恨、诈骗、恶意脚本等。作品质量和生成信息在「作品核验」里判断。</span>${listed ? '' : '<span>这是新题目的示例结果：题目和内容通过审核后，结果才会进入核验。</span>'}</p>
       <label class="field"><span class="field-label">理由<small>拒绝时必填，作者会看到</small></span><textarea data-i18n-ignore class="input" name="reason" rows="2" maxlength="500"></textarea></label>`
@@ -132,6 +133,7 @@ export function openWorkManagement(ctx, w, { questions = [], audit = [], onChang
   const sheet = openDialog({
     title: '管理作品',
     className: 'work-manage-sheet',
+    confirmClose: () => (snapshot() === pristine ? '' : '作品信息、展示设置或填写的理由还没有保存，关闭后这些改动会丢失。'),
     body: `<form class="work-manage-form" novalidate>
       <div class="work-manage-body"><div class="work-manage-grid">
         <aside class="work-manage-facts">
@@ -175,6 +177,9 @@ export function openWorkManagement(ctx, w, { questions = [], audit = [], onChang
     </form>`,
   });
   const form = $('form', sheet.el);
+  // What the admin changed since the sheet opened: every named field, switches included.
+  const snapshot = () => JSON.stringify([...form.elements].filter((el) => el.name).map((el) => [el.name, el.type === 'checkbox' ? el.checked : el.value]));
+  let pristine = '';
   const editor = createEditor(form, task, w);
   const error = $('.form-error:not(.field-error)', form);
   let busy = false;
@@ -277,8 +282,13 @@ export function openWorkManagement(ctx, w, { questions = [], audit = [], onChang
     finally { setBusy(false); }
   }
   sheet.el.addEventListener('click', (event) => {
-    // Gallery links leave the sheet behind.
-    if (event.target.closest('a[href^="#"]')) { sheet.close(); return; }
+    // Gallery links leave the sheet behind, after asking when there are edits.
+    const link = event.target.closest('a[href^="#"]');
+    if (link) {
+      event.preventDefault();
+      void sheet.requestClose().then((left) => { if (left) location.hash = link.getAttribute('href'); });
+      return;
+    }
     const verdict = event.target.closest('[data-verdict]');
     if (verdict) void decide(verdict.dataset.verdict);
   });
@@ -292,6 +302,7 @@ export function openWorkManagement(ctx, w, { questions = [], audit = [], onChang
     finally { setBusy(false); }
   });
   syncSettings();
+  pristine = snapshot();
   return sheet;
 }
 

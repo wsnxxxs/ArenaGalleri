@@ -4,7 +4,7 @@ import { $, $$, brandMark, esc, formatDate, formatTime, icon, img } from './ui.j
 import { memberChips, memberList, memberResults, membersState, openMember } from './member-management.js';
 import { accountVersion, api, apiRemembered, arenaText, autoRejected, avatarFace, byStaff, canDecide, levelBadge, levelOf, confirmDialog, injected, isSenior, isStaff, moderationBadge, openBindEmail, openDialog, platform, QUESTION_LABELS, recall, refreshPlatform, requireUser, reviewCount, reviewVerdict, riskLabels, ROLE_LABELS, setFaces, statusBadge, toast, updateRememberedReviewWork } from './platform.js';
 import { effortOptions, onWorkFieldChange, readWorkFields, workFieldsHtml } from './work-fields.js';
-import { openWorkManagement, withdrawWork } from './work-management.js';
+import { WORK_ACTIONS, openWorkManagement, withdrawWork } from './work-management.js';
 import { CATEGORIES, categoryLabel, domainsOf, matchesQuery } from './categories.js';
 import { categoryField, domainField, syncDomains } from './question-fields.js';
 import { referenceEditor, referenceSheet, referencesEnabled } from './references.js';
@@ -27,9 +27,9 @@ const FILTER_TABS = { verified: 'public', off: 'off', questioned: 'questioned', 
 const ME_TABS = { overview: '概览', works: '我的作品', questions: '我的题目' };
 const ACCOUNT = { title: '个人中心', description: '每一道提问，每一份解答，都是你的创作足迹。' };
 const accountKey = () => `${accountVersion()}:${platform.user?.id ?? ''}:${platform.user?.role ?? ''}`;
-const ACTIONS = { submit: '提交作品', verified: '通过核验', questioned: '标记存疑', unverified: '退回未验证', delete: '下架作品', 'delete-followup': '下架后处理',
+const ACTIONS = { ...WORK_ACTIONS,
   'question-create': '发起题目', 'question-review': '审核题目', 'question-edit': '编辑题目', 'question-resubmit': '重新提交题目', 'question-delete': '删除题目',
-  'content-review': '内容审核', 'content-retry': '重新自动审核', meta: '编辑信息', 'face-settings': '调整展示设置', role: '调整角色' };
+  role: '调整角色' };
 
 export function mount(root, ctx) {
   return ctx.route === 'review' ? review(root, ctx) : mine(root, ctx);
@@ -713,7 +713,7 @@ function reviewQuestionRow(ctx, q, picked) {
       <details class="prompt-peek"><summary>${icon('guide')}完整提示词</summary><pre>${esc(q.prompt)}</pre></details>
     </div>
     <div class="actions">
-      <a class="btn sm" href="#/review/works?task=${encodeURIComponent(q.id)}">管理作品</a>
+      <a class="btn sm" href="#/review/works?task=${encodeURIComponent(q.id)}">本题作品</a>
       <button class="btn sm" data-q-edit="${esc(q.id)}">编辑</button>
       ${shown ? '' : `<button class="btn sm primary" data-q-decide="approved" data-q="${esc(q.id)}">通过</button>`}
       ${status === 'rejected' ? '' : `<button class="btn sm" data-q-decide="rejected" data-q="${esc(q.id)}">拒绝</button>`}
@@ -742,7 +742,7 @@ function catalogRow(ctx, q, buckets) {
       ${q.moderation?.status === 'rejected' && q.moderation.reason ? `<p class="result-reason">${icon('alert')}<span><span data-i18n-ignore>${esc(q.moderation.reason)}</span></span></p>` : ''}
     </div>
     <div class="actions">
-      <a class="btn sm" href="#/review/works?task=${encodeURIComponent(q.id)}">管理作品</a>
+      <a class="btn sm" href="#/review/works?task=${encodeURIComponent(q.id)}">本题作品</a>
       <button class="btn sm" data-q-edit="${esc(q.id)}">编辑</button>
       ${waiting ? '<a class="btn sm primary" href="#/review/questions">去审核</a>'
         : shown ? `<button class="btn sm" data-q-decide="rejected" data-q="${esc(q.id)}">撤下</button>`
@@ -887,7 +887,7 @@ const REVIEW_SUMMARY = {
   log: '最近的审核与管理操作。',
   catalog: '站内的全部题目：发布者、公开状态和作品情况。可以编辑、开关投稿、指定封面、撤下或恢复；已有投票的题目不能删除。',
   works: '查找站内任意作品。信息、展示设置和审核结论都在「管理」里处理；「保存修改」不改变审核结论。',
-  members: '站内的全部账号：角色、邮箱和参与情况。可以把成员设为普通或高级管理员，也可以撤销；自己和服务器固定的账号除外。',
+  members: '站内的全部账号：角色、邮箱和参与情况。可以把成员设为普通或高级管理员，也可以撤销；自己和服务器固定的账号除外。调整即时生效，并记入操作记录。',
 };
 const WORK_FILTERS = { all: '全部', public: '已公开', content: '内容审核中', unverified: '待核验', questioned: '存疑', off: '已撤下', rejected: '已拒绝' };
 const ARENA_FILTERS = { all: '全部盲评状态', in_pool: '在盲评池', off: '已关闭盲评', not_qualified: '生成方式不符', not_ready: '尚不能盲评' };
@@ -976,13 +976,17 @@ function review(root, ctx) {
     request++; controller?.abort(); controller = null; loadingRequest = null;
     if (cancelDetails) { cancelDetail(); advance = null; }
   }
+  // A failed first read replaces the list; a failed refresh keeps the last list under a notice.
+  const failureHtml = (whole) => (!state.error ? '' : whole
+    ? `<div class="board-empty review-error" role="alert">${icon('alert')}<p class="board-empty-title">审核列表没有载入</p><p>${esc(state.error)}</p><button type="button" class="btn sm" data-review-retry>${icon('reload')}重试</button></div>`
+    : `<div class="review-load-error" role="alert">${icon('alert')}<span>${esc(state.error)}</span><button type="button" class="btn sm ghost" data-review-retry>重试</button></div>`);
   function paintResults() {
     const key = state.tab === 'members' ? 'member' : state.tab === 'works' ? 'managed' : state.tab === 'catalog' ? 'catalog' : '';
     const results = key && root.querySelector(`[data-${key}-results]`);
     if (!results || state.works === null) return draw();
     const chips = root.querySelector(`[data-${key}-chips]`);
     chips.innerHTML = key === 'member' ? memberChips(state.members) : key === 'managed' ? managedChips() : catalogChips();
-    results.innerHTML = state.error ? `<p class="form-error" role="alert">${esc(state.error)}</p><button type="button" class="btn sm" data-review-retry>重试加载</button>`
+    results.innerHTML = state.error ? failureHtml(false)
       : key === 'member' ? memberResults(state.members) + pagination(state.members.list, 'members') : key === 'managed' ? managedResults() : catalogResults();
     const heading = root.querySelector('.work-manage-heading h3 span');
     if (heading) heading.textContent = String(state.scopeTotal);
@@ -1111,7 +1115,7 @@ function review(root, ctx) {
     const taskTitles = new Map([...ctx.DATA.tasks, ...state.questionChoices, ...state.questions].map((t) => [t.id, t.title]));
     for (const w of state.works ?? []) if (!taskTitles.has(w.task)) taskTitles.set(w.task, w.task);
     const options = (items, current) => items.map(([id, label]) => `<option value="${esc(id)}"${id === current ? ' selected' : ''}>${esc(label)}</option>`).join('');
-    return `<div class="work-management"><div class="work-manage-heading"><h3>全部作品<span>${state.scopeTotal}</span></h3><p>信息、审核与展示设置都在「管理」里处理</p></div>
+    return `<div class="work-management"><div class="work-manage-heading"><h3>全部作品<span>${state.scopeTotal}</span></h3></div>
       <div class="work-manage-tools"><label class="collection-search">${icon('search')}<input type="search" data-managed-search aria-label="搜索作品、模型或发布者" placeholder="搜索作品、模型或发布者" value="${esc(state.managed.query)}"></label>
         <select name="task" data-managed-select aria-label="按题目筛选">${options([['', '全部题目'], ...taskTitles], state.managed.task)}</select>
         <select name="arena" data-managed-select aria-label="按盲评状态筛选">${options(Object.entries(ARENA_FILTERS), state.managed.arena)}</select>
@@ -1145,7 +1149,7 @@ function review(root, ctx) {
   function catalogList() {
     const domains = state.domainChoices;
     const options = (items, current) => items.map(([id, label]) => `<option value="${esc(id)}"${id === current ? ' selected' : ''}>${esc(label)}</option>`).join('');
-    return `<div class="work-management"><div class="work-manage-heading"><h3>全部题目<span>${state.scopeTotal}</span></h3><p>公开状态、投稿与作品分别管理</p></div>
+    return `<div class="work-management"><div class="work-manage-heading"><h3>全部题目<span>${state.scopeTotal}</span></h3></div>
       <div class="work-manage-tools"><label class="collection-search">${icon('search')}<input type="search" data-catalog-search aria-label="搜索题目、提示词或发布者" placeholder="搜索题目、提示词或发布者" value="${esc(state.catalog.query)}"></label>
         <select name="category" data-catalog-select aria-label="按题目类型筛选">${options([['', '全部类型'], ...CATEGORIES.map((c) => [c.name, c.label])], state.catalog.category)}</select>
         <select name="domain" data-catalog-select aria-label="按领域筛选">${options([['', '全部领域'], ...domains.map((d) => [d, d])], state.catalog.domain)}</select>
@@ -1232,16 +1236,12 @@ function review(root, ctx) {
     const due = Object.keys(todo).map(count);
     const caption = due.every((n) => n === undefined) ? '' : due.some((n) => n > 0) ? `<span class="collection-caption">待处理 ${due.reduce((sum, n) => sum + (n ?? 0), 0)} 项</span>`
       : '<span class="collection-caption">没有待处理的项目</span>';
-    // A failed first read replaces the list; a failed refresh keeps the last list under a notice.
-    const failure = !state.error ? '' : state.works === null
-      ? `<div class="board-empty review-error" role="alert">${icon('alert')}<p class="board-empty-title">审核列表没有载入</p><p>${esc(state.error)}</p><button type="button" class="btn sm" data-review-retry>${icon('reload')}重试</button></div>`
-      : `<div class="review-load-error" role="alert">${icon('alert')}<span>${esc(state.error)}</span><button type="button" class="btn sm ghost" data-review-retry>重试</button></div>`;
     root.innerHTML = `${ctx.pageStart({ ...ACCOUNT, section: 'me', heading: '审核', nav: accountNav(ctx, 'review'),
       crumbs: [{ text: '个人中心', href: '#/me' }, { text: '审核' }], caption: caption || '<span class="collection-caption">审核与管理</span>' })}
       <section class="submission-section review-page">
         <nav class="review-nav" aria-label="审核分类">${groups.map((group) => group.join('')).join('<span class="review-nav-divider" aria-hidden="true"></span>')}</nav>
         <p class="review-hint">${REVIEW_SUMMARY[tab]}</p>
-        ${failure}
+        ${failureHtml(state.works === null)}
         ${state.works === null ? state.error ? '' : '<p class="muted review-loading">正在载入…</p>' : list}
       </section>
     ${ctx.pageEnd()}`;

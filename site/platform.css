@@ -902,7 +902,6 @@ dialog.bulk-sheet { width: min(520px, calc(100% - 32px)); }
 .work-manage-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; margin-bottom: 18px; }
 .work-management > .work-manage-heading h3 { font: 600 16px var(--sans); }
 .work-management > .work-manage-heading h3 span { margin-left: 9px; color: var(--muted); font: 12px var(--mono); }
-.work-management > .work-manage-heading p { margin: 0; color: var(--muted); font-size: 12px; }
 .work-manage-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin-bottom: 14px; }
 .work-manage-tools .collection-search { flex: 1 1 220px; min-width: 180px; height: 35px; padding: 0 10px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); }
 .work-manage-tools .collection-search:focus-within { border-color: var(--ink-2); }
@@ -1055,7 +1054,6 @@ dialog.sheet.work-manage-sheet { width: min(1040px, calc(100% - 40px)); overflow
 }
 @media (max-width: 760px) {
   .work-management > .work-manage-heading { display: block; }
-  .work-management > .work-manage-heading p { margin-top: 8px; }
   .work-manage-tools { gap: 7px; }
   .work-manage-tools .collection-search { min-width: 0; }
   .work-manage-tools select, .work-manage-tools select[name="sort"] { flex: 1 1 100px; max-width: none; }

@@ -702,9 +702,13 @@ ArenaGalleri 运营团队|ArenaGalleri team
 没有待处理的项目|Nothing pending
 审核与管理|Review and management
 审核列表没有载入|The review list did not load
+放弃未保存的修改？|Discard unsaved changes?
+放弃修改|Discard changes
+本题作品|Works for this question
+作品信息、展示设置或填写的理由还没有保存，关闭后这些改动会丢失。|Work details, display settings or a written reason have not been saved. Closing discards these changes.
 站内的全部题目：发布者、公开状态和作品情况。可以编辑、开关投稿、指定封面、撤下或恢复；已有投票的题目不能删除。|All questions with publishers, publication state and works. Edit, open or close uploads, choose covers, hide or restore questions. Questions with votes cannot be deleted.
 查找站内任意作品。信息、展示设置和审核结论都在「管理」里处理；「保存修改」不改变审核结论。|Find any work on the site. Details, display settings and review decisions are all handled under Manage; Save changes does not change a review decision.
-站内的全部账号：角色、邮箱和参与情况。可以把成员设为普通或高级管理员，也可以撤销；自己和服务器固定的账号除外。|All accounts with roles, email and participation. Grant or revoke administrator and senior administrator roles, except for your own account and server-fixed accounts.
+站内的全部账号：角色、邮箱和参与情况。可以把成员设为普通或高级管理员，也可以撤销；自己和服务器固定的账号除外。调整即时生效，并记入操作记录。|All accounts with roles, email and participation. Grant or revoke administrator and senior administrator roles, except for your own account and server-fixed accounts. Changes take effect immediately and appear in the activity log.
 件|works
 道|questions
 · 可信成员|· Trusted member
