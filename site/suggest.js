@@ -7,7 +7,14 @@ const LIMIT = 60;
 let box = null, owner = null, shown = [], active = -1;
 
 const listOf = (input) => document.getElementById(input.dataset.suggest);
-const itemsOf = (input) => [...(listOf(input)?.options ?? [])].map((o) => ({ value: o.value, label: o.label === o.value ? '' : o.label, keys: `${o.label} ${o.dataset.keys ?? ''}`, count: Number(o.dataset.count) || 0, since: Number(o.dataset.since) || 0 }));
+export function optionItem(o) {
+  const { aliases = [], legacyIds = [] } = o.dataset.modelNames ? JSON.parse(o.dataset.modelNames) : {};
+  return {
+    value: o.value, label: o.label === o.value ? '' : o.label, modelId: o.dataset.modelId, aliases, legacyIds,
+    keys: [o.label, ...aliases].join(' '), count: Number(o.dataset.count) || 0, since: Number(o.dataset.since) || 0,
+  };
+}
+const itemsOf = (input) => [...(listOf(input)?.options ?? [])].map(optionItem);
 
 function close() {
   box?.remove();
