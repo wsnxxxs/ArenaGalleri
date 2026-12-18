@@ -65,3 +65,16 @@ test('searches match words separately and version numbers without dots', () => {
   assert.ok(textMatches('', 'anything'));
   assert.ok(!textMatches('57', 'GPT-5.6 Luna xhigh OpenAI'));
 });
+
+test('the two Helium names select their own IDs even when one is more popular', () => {
+  const models = [
+    { value: 'Gemini 4 Helium', modelId: 'gemini-4-helium', count: 100 },
+    { value: 'Gemini Helium', modelId: 'gemini-helium', count: 0 },
+  ];
+  for (const model of models) {
+    for (const query of [model.value, model.modelId]) {
+      assert.equal(exactModel(query, models), model);
+      assert.equal(rankSuggestions(query, models)[0], model);
+    }
+  }
+});

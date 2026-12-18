@@ -172,6 +172,8 @@ export default {
 '展厅会把同一模型的各版本合成一张卡片，可切换对比。': 'Versions from the same model share a gallery card so you can switch between them.',
 '模型名称': 'Model name',
 '选择或填写模型名称': 'Choose or enter a model name',
+'如果需要提交Helium的作品，请先区分4 Helium和Helium！': 'Submitting a Helium work? Check whether you used Gemini 4 Helium or Gemini Helium. ',
+'我们有两个不同的模型ID；我们暂不知道区别，但是先按照官方口径区分。': 'We use separate model IDs for the two official names. We do not yet know how the models differ.',
 '输入名称或版本号查找，如 56 即 5.6；列表里没有就直接输入新模型名称。': 'Search by name or version (56 matches 5.6). Enter a new model name if it is not listed.',
 '推理档位': 'Reasoning effort',
 '选择或填写档位': 'Choose or enter an effort level',
