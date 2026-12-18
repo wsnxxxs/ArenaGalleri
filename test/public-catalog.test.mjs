@@ -34,6 +34,16 @@ test('the display catalog keeps prompts and runtime paths without private source
   assert.equal(raw.tasks[0].results[0].source, privateValue, 'the private input is unchanged');
 });
 
+test('only retired IDs with a direct public replacement appear on their target', () => {
+  const models = [{ id: 'current' }, { id: 'other' }];
+  const modelPool = [
+    { id: 'old', replacedBy: 'current', name: 'hidden' },
+    { id: 'other', replacedBy: 'current' }, { id: 'unrelated', listed: false }, { id: 'orphan', listed: false, replacedBy: 'hidden' },
+  ];
+  const display = publicCatalog({ models, modelPool, tasks: [] }, {});
+  assert.deepEqual(display.models, [{ id: 'current', legacyIds: ['old'] }, { id: 'other' }]);
+});
+
 test('published package files exclude build records and source maps while keeping runtime assets and licenses', () => {
   for (const path of ['data.json', '.datapack-source.json', 'assets/scenes/posters.json',
     'results\\work\\build-info.json', 'assets/brands/README.md', 'results/work/app.js.map']) {

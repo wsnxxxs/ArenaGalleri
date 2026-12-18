@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { closestEntry, rankSuggestions, textMatches } from '../site/match.js';
+import { closestEntry, exactModel, rankSuggestions, textMatches } from '../site/match.js';
+import { optionItem } from '../site/suggest.js';
 
 const items = [
   { value: 'Claude Opus 4.6', keys: 'Anthropic', count: 30 },
@@ -37,6 +38,24 @@ test('an unregistered name written like a registered model points to it, a new v
   assert.equal(guess('Doubao Seed 2.1 Lite'), 'Seed 2.1 Lite');
   assert.equal(guess('GPT-5.7 Luna'), null);
   assert.equal(guess('GPT-5.6 Luna Pro'), null);
+});
+
+test('literal retired IDs win over popular releases, and whole aliases survive the form', () => {
+  const option = (value, modelId, names, count = '0') => optionItem({
+    value, label: 'Vendor', dataset: { modelId, modelNames: JSON.stringify(names), count },
+  });
+  const models = [
+    option('Model 2 Sol', 'sol-official', {}, '999'),
+    option('Model 2 Sol（灰度）', 'sol-gray', { legacyIds: ['model-2-sol'], aliases: ['Model 2 Sol（灰测）'] }),
+    option('Model 3 Pro', 'pro', { aliases: ['Model 3 Pro Highspeed'] }),
+  ];
+  for (const [query, id] of [[' MODEL-2-SOL ', 'sol-gray'], ['Model 2 Sol', 'sol-official'],
+    ['model 2 sol(灰测)', 'sol-gray'], ['Model 3 Pro Highspeed', 'pro']]) {
+    assert.equal(exactModel(query, models).modelId, id);
+    assert.equal(closestEntry(query, models).modelId, id);
+    assert.equal(rankSuggestions(query, models)[0].modelId, id);
+  }
+  for (const unknown of ['Highspeed', 'Model 4 Pro', 'Model 3 Por']) assert.equal(exactModel(unknown, models), null);
 });
 
 test('searches match words separately and version numbers without dots', () => {
