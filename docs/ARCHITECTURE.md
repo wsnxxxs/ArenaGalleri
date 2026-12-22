@@ -23,6 +23,8 @@
 | `publish.js` / `submit.js` / `account.js` | 题目、投稿、个人中心与审核界面 |
 | `work-fields.js` / `work-management.js` | 共用作品信息字段与作品管理弹窗 |
 | `featured.js` / `result-previews.js` | 代表作品与封面选择、卡片模型展示 |
+| `model-page.js` / `quick-search.js` / `shortcuts.js` | 模型页、快速搜索、快捷键列表，用到时才加载 |
+| `drafts.js` / `i18n-en.js` | 表单草稿（当前标签页，按账号）；英文词典，只在以英文显示时加载 |
 | `prompt-variants.js` | 提示词版本、同模型结果分组与当前版本选择 |
 | `references.js` / `reference-files.js` | 题目参考图的展示、大图与打包下载、发起与编辑题目时的上传编辑器；后者为无依赖的命名、提示词说明与 zip 工具 |
 | `preview-model.js` / `scene-resources.js` | 模型读取与资源回收 |
