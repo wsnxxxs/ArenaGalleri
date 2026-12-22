@@ -8,7 +8,7 @@ import { aigcLabel } from './legal.js';
 import { createQuestionSearch, domainsOf, tracksOf, votedTask } from './categories.js';
 import { linkReferences, referenceSheet } from './references.js';
 import { languageButton, setPageTitle } from './i18n.js';
-import { createHold, loadPair, watchFrameLoad, writeWithDeadline } from './arena-loading.js';
+import { createHold, loadPair, watchFrameKeys, watchFrameLoad, writeWithDeadline } from './arena-loading.js';
 import { loadTurnstile, mountTurnstile } from './turnstile.js';
 import { curatedInfo, curatedKnown } from './curated.js';
 import { loadPricing, revealCompare, revealUsage } from './usage-view.js';
@@ -47,8 +47,6 @@ const CHALLENGE = {
 // After a skip, the next pair may say why the last one was skipped. Optional, open to everyone, never scored.
 const SKIP_REASONS = { recognized: '认出了模型', broken: '有一边打不开或报错', unsure: '不会判断' };
 const SKIP_REASON_MS = 6000;
-// A side still loading after this offers a reload; it keeps loading, and the vote still waits for both.
-const SLOW_MS = 20_000;
 // Said once per tab: a pick on a curated question by someone who has not passed the test.
 let curatedHinted = false;
 
@@ -864,7 +862,6 @@ function match(root, ctx, first, scope) {
         $('.loader', node).innerHTML = `<span>作品 ${letter(side)} 尚未完成载入</span><span>可以重新载入这一侧，或继续等待。</span><button class="btn" data-a="reload" data-side="${side}">重新载入作品 ${letter(side)}</button>`;
         syncGate();
       },
-      timeout: SLOW_MS,
     }));
     return node;
   }
@@ -1499,19 +1496,8 @@ function match(root, ctx, first, scope) {
     e.preventDefault();
   };
   document.addEventListener('keydown', onKey);
-  // A click inside a work hands the keyboard to its frame. The card says so, and reaching for the card takes
-  // the keys back; they are never forwarded, because works use them.
-  const onFrameFocus = () => setTimeout(() => el.classList.toggle('keys-away', document.activeElement?.tagName === 'IFRAME'));
-  const reclaimKeys = () => {
-    if (document.activeElement?.tagName !== 'IFRAME') return;
-    document.activeElement.blur();
-    window.focus();
-    el.classList.remove('keys-away');
-  };
-  addEventListener('blur', onFrameFocus);
-  addEventListener('focus', onFrameFocus);
   const card = $('[data-bar]', el);
-  card.addEventListener('pointerenter', reclaimKeys);
+  const stopFrameKeys = watchFrameKeys(el, card);
   // Hovering looks like the picked answer, so a new question starts without it until the pointer moves.
   card.addEventListener('pointermove', () => $('.vote-actions.is-fresh', card)?.classList.remove('is-fresh'));
   el.addEventListener('animationend', (e) => { if (e.target.matches('.arena-seal.is-leaving')) e.target.remove(); });
@@ -1762,8 +1748,7 @@ function match(root, ctx, first, scope) {
       document.removeEventListener('keydown', onKey);
       removeEventListener('message', onFold);
       removeEventListener('resize', onResize);
-      removeEventListener('blur', onFrameFocus);
-      removeEventListener('focus', onFrameFocus);
+      stopFrameKeys();
       alive = false;
       policyController?.abort();
       placeController?.abort();

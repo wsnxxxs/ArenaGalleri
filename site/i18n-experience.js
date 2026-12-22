@@ -203,6 +203,9 @@ const messages = {
   '{seconds} 秒后可投票，还没看过作品 {side}': 'You can vote in {seconds} s, after seeing work {side}',
   '还没看过作品 {side}，看过才能投票': 'See work {side} before you vote',
   '看作品 {side}': 'See work {side}',
+  '作品 {side} 载入较慢：可以继续等待，或重新载入': 'Work {side} is slow to load. Keep waiting or reload it.',
+  '{seconds} 秒后可以选择，还没看过作品 {side}': 'You can choose in {seconds} s, after seeing work {side}',
+  '还没看过作品 {side}，看过才能选择': 'See work {side} before you choose',
   '选出你更认可的一件 · 未登录，只计入大众榜': 'Pick the one you prefer · Signed out: public board only',
   '移到投票栏即可用快捷键': 'Move to the vote bar to use shortcuts',
   '账号未绑定邮箱：可以体验，但这一组的选择不会计入榜单': 'Your email is not verified. You can try this pair, but your choice will not count.',
@@ -551,14 +554,6 @@ const messages = {
   '{count} 组 · {win} 胜 {tie} 平 {loss} 负': '{count} pairs · {win} wins, {tie} ties, {loss} losses',
 };
 
-// The loading state is composed from two fixed UI labels; keep both reversible.
-const loadingLabels = { '已就绪': 'ready', '载入中': 'loading', '载入超时': 'timed out' };
-for (const a of Object.keys(loadingLabels)) for (const b of Object.keys(loadingLabels)) {
-  const status = `A ${a} · B ${b}`;
-  const translated = `A ${loadingLabels[a]} · B ${loadingLabels[b]}`;
-  messages[`等待两件作品载入 · ${status}`] = `Waiting for both works · ${translated}`;
-  messages[`载入较慢（${status}）：可以继续等待，或跳过这一组`] = `Loading is taking longer (${translated}). Keep waiting or skip this pair.`;
-}
 // Recorded usage: card line, drawer block, reveal and the administrators' entry (usage-view.js, usage-entry.js),
 // in the terms of the question usage view; phrases it also uses carry the same English as i18n-platform.js.
 Object.assign(messages, {

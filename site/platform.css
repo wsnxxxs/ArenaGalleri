@@ -1520,7 +1520,7 @@ dialog.sheet.challenge-sheet { width: min(400px, calc(100% - 32px)); }
 
 .exam-page { max-width: 720px; }
 .exam-intro .collection-heading { margin-bottom: 4px; }
-.exam-intro .checks { margin-top: 12px; }
+.exam-intro .checks { border-top: 0; }
 .exam-intro .fine { margin-top: 14px; }
 .exam-last { margin: 16px 0 0; color: var(--muted); font-size: 13px; }
 .exam-last b { color: var(--ink); font-family: var(--mono); font-weight: 600; }
@@ -1534,18 +1534,22 @@ dialog.sheet.challenge-sheet { width: min(400px, calc(100% - 32px)); }
 .exam-result h3 { margin: 0 0 8px; font: 600 20px/1.5 var(--serif); letter-spacing: 0.03em; }
 .exam-result p { max-width: 36em; font-size: 14px; line-height: 1.8; }
 
-/* the exam's viewer borrows the arena's: answered dots stand where the arena names its mode */
-.exam-dots { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; flex: 0 1 auto; max-width: 46%; }
-.exam-dot { width: 10px; height: 10px; padding: 0; border: 1px solid var(--line-2); border-radius: 50%; background: none; cursor: pointer; transition: background-color 0.15s, border-color 0.15s; }
+/* the exam's viewer borrows the arena's: answered dots stand where the arena names its mode. The button around a dot
+   is its touch target; on phones the dots take a row of their own under the header. */
+.exam-dots { display: flex; justify-content: center; flex: 0 1 auto; min-width: 0; }
+.exam-dot { display: grid; place-items: center; flex: 0 1 auto; width: 16px; min-width: 0; height: 32px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; cursor: pointer; }
+.exam-dot::before { content: ""; width: 10px; height: 10px; border: 1px solid var(--line-2); border-radius: 50%; transition: background-color 0.15s, border-color 0.15s; }
 .exam-dot:disabled { cursor: default; opacity: 0.55; }
-.exam-dot.is-done { border-color: var(--ink-2); background: var(--ink-2); }
-.exam-dot.is-current { border-color: var(--ink); box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px var(--ink); }
+.exam-dot.is-done::before { border-color: var(--ink-2); background: var(--ink-2); }
+.exam-dot.is-current::before { border-color: var(--ink); box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px var(--ink); }
 .exam .exam-bar { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
 .exam .exam-bar > .btn { justify-self: end; }
 @media (max-width: 760px) {
   .gate-numbers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .question-gate { padding: 18px 16px; }
-  .exam-dots { max-width: none; flex-basis: 100%; order: 5; }
+  .exam .vbar { flex-wrap: wrap; height: auto; padding-block: 8px 0; }
+  .exam-dots { flex: 1 0 100%; order: 5; }
+  .exam-dot { width: 32px; height: 36px; }
   .exam-score b { font-size: 46px; }
 }
 @media (max-width: 480px) {

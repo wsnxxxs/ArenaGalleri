@@ -519,7 +519,7 @@ body[data-preview-mode="model"] .result-media > a:has(.result-model-poster) > im
 }
 .vback {
   display: flex; align-items: center; gap: 4px; flex: none; max-width: 220px; height: 36px; padding: 0 10px 0 4px;
-  border-radius: var(--radius-sm); text-decoration: none; color: var(--ink-2); font-size: 13.5px; transition: background-color 0.2s, color 0.2s;
+  border: 0; border-radius: var(--radius-sm); background: none; text-decoration: none; color: var(--ink-2); font-size: 13.5px; transition: background-color 0.2s, color 0.2s;
 }
 .vback .i { width: 20px; height: 20px; }
 .vback-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

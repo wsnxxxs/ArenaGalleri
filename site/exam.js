@@ -5,12 +5,12 @@ import { $, $$, esc, formatDate, icon, themeButton } from './ui.js';
 import { accountVersion, api, levelOf, levelText, openDialog, platform, refreshPlatform, toast } from './platform.js';
 import { languageButton, setPageTitle } from './i18n.js';
 import { aigcLabel } from './legal.js';
-import { createHold, watchFrameLoad } from './arena-loading.js';
+import { createHold, watchFrameKeys, watchFrameLoad } from './arena-loading.js';
 
 const SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-pointer-lock allow-downloads';
 const HOLD_MS = 5000;
 const layoutGlyph = (a, b) => `<svg viewBox="0 0 20 14" aria-hidden="true"><rect${a > 3 ? ' class="on"' : ''} x="1" y="1" width="${a}" height="12" rx="1.5"/><rect${b > 3 ? ' class="on"' : ''} x="${a + 3}" y="1" width="${b}" height="12" rx="1.5"/></svg>`;
-const TIPS = ['两件作品都完整操作一遍，不只看第一屏。', '拖窄窗格或切到只看一件，看看窄屏下有没有错乱。', '打开提示词，对照要求逐条检查。'];
+const TIPS = ['两件作品都完整操作一遍，不只看第一屏。', '改变窗口大小或转一下手机，看看布局有没有错乱。', '打开提示词，对照要求逐条检查。'];
 
 export function mount(root, ctx) {
   let alive = true, view = 'loading', info = null, attempt = null, outcome = null, failure = '';
@@ -81,7 +81,7 @@ export function mount(root, ctx) {
       <div class="collection-heading"><h3>考什么</h3><span class="collection-caption">不限次数 · 不限时间</span></div>
       <ul class="checks">
         <li><b>${exam().questionCount} 组标准对</b>：每组是同一道题的两件作品，质量差距明显，选出更好的一件。至少选对 ${exam().correctRequired} 组。</li>
-        <li><b>和真实盲评一样</b>：两件作品都载入后 5 秒才能选；可以并排、只看一件、打开提示词。</li>
+        <li><b>和真实盲评一样</b>：两件作品都载入后 5 秒才能选；可以来回比较、打开提示词。</li>
         <li><b>不揭晓、不计榜</b>：考试不揭晓模型身份，选择也不计入任何榜单。交卷后只公布总分。</li>
       </ul>
       <p class="fine">中途离开会保存进度，下次从未答的地方继续。交卷前可以回看、改选。</p>
@@ -140,7 +140,9 @@ export function mount(root, ctx) {
     const item = () => items[st.index];
     const bothReady = () => Boolean(st.ready.a && st.ready.b);
     const open = () => Boolean(item().answer) || hold.left('answer', HOLD_MS) <= 0;
-    const canAnswer = () => bothReady() && open() && !st.busy && !st.unavailable && (!mobile() || (st.seen.a && st.seen.b));
+    const canAnswer = () => bothReady() && open() && !st.busy && !st.saved && !st.unavailable && !unseen();
+    // Phones show one work at a time: the side still to be opened before a choice.
+    const unseen = () => (mobile() && bothReady() ? ['a', 'b'].find((side) => !st.seen[side]) : undefined);
     const letter = (side) => side.toUpperCase();
     const seconds = (ms) => Math.ceil(ms / 1000);
 
@@ -151,7 +153,7 @@ export function mount(root, ctx) {
         <div class="arena-heading"><b><span>资格考试</span></b><span data-round></span></div>
         <div class="exam-dots" role="group" aria-label="答题进度"></div>
         <div class="vtools">
-          <button class="vtool" data-a="prompt" aria-pressed="false" title="查看提示词">${icon('guide')}<span class="vtool-text">提示词</span></button>
+          <button class="vtool arena-prompt-open" data-a="prompt" aria-pressed="false" title="查看提示词">${icon('guide')}<span class="vtool-text">提示词</span></button>
           <div class="seg arena-layout" role="group" aria-label="对比布局">
             <button data-layout="a" aria-pressed="false" title="只看 A（1）" aria-label="只看作品 A">${layoutGlyph(13, 3)}</button>
             <button data-layout="ab" aria-pressed="true" title="并排（2）" aria-label="并排">${layoutGlyph(8, 8)}</button>
@@ -181,6 +183,7 @@ export function mount(root, ctx) {
           <span class="split-grip"><button data-layout="b" title="收起 A，只看 B" aria-label="收起作品 A">${icon('prev')}</button><i></i><button data-layout="a" title="收起 B，只看 A" aria-label="收起作品 B">${icon('next')}</button></span></div>` : ''}`).join('')}</div>
         <aside class="guide arena-prompt" aria-label="提示词"><div class="guide-in">
           <div class="guide-head"><div><p class="eyebrow">本题提示词</p><h2 data-prompt-title data-i18n-ignore></h2></div><button class="icon-btn" data-a="prompt" aria-label="收起提示词">${icon('close')}</button></div>
+          <div class="arena-drawer-tools">${themeButton('vtool icon-only')}${languageButton('vtool')}</div>
           <pre class="arena-prompt-text" data-prompt-body data-i18n-ignore></pre>
         </div></aside>
       </div>
@@ -220,30 +223,32 @@ export function mount(root, ctx) {
       if (st.unavailable) return '';
       if (st.saved) return `已记录第 ${st.index + 1} 组 · 正在载入下一组`;
       if (!bothReady()) {
-        const parts = ['a', 'b'].map((side) => `${letter(side)} ${st.ready[side] ? '已就绪' : st.loadErrors[side] ? '载入超时' : '载入中'}`).join(' · ');
-        return `等待两件作品载入 · ${parts}`;
+        const [first, second] = ['a', 'b'].filter((side) => !st.ready[side]);
+        const slow = ['a', 'b'].find((side) => st.loadErrors[side]);
+        if (slow) return `作品 ${letter(slow)} 载入较慢：可以继续等待，或重新载入`;
+        return second ? '两件作品正在载入' : `还在等作品 ${letter(first)} 载入`;
       }
-      const unseen = mobile() && !(st.seen.a && st.seen.b) ? (st.seen.a ? 'B' : 'A') : '';
+      const missing = unseen();
       const wait = open() ? 0 : hold.left('answer', HOLD_MS);
-      if (wait > 0) return unseen ? `${seconds(wait)} 秒后可选择 · 请先切换到作品 ${unseen} 看一看` : `先体验一下，${seconds(wait)} 秒后可以选择`;
-      if (unseen) return `请先切换到作品 ${unseen} 看一看`;
+      if (wait > 0) return missing ? `${seconds(wait)} 秒后可以选择，还没看过作品 ${letter(missing)}` : `先体验一下，${seconds(wait)} 秒后可以选择`;
+      if (missing) return item().answer ? `你选了 ${letter(item().answer)}，改选前先看看另一件` : `还没看过作品 ${letter(missing)}，看过才能选择`;
       return item().answer ? `你选了 ${letter(item().answer)} · 可以改选` : '选出质量更好的一件';
     }
     let shown = '';
     function drawBar() {
       const bar = $('[data-bar]', el);
       if (st.unavailable) { bar.innerHTML = ''; return; }
-      const off = canAnswer() ? '' : ' disabled';
+      const off = canAnswer() ? '' : ' disabled', missing = unseen();
       const mark = (side) => (item().answer === side ? ' is-held' : '');
       const counting = bothReady() && !open();
       shown = status();
       bar.innerHTML = `<div class="vote-in exam-bar">
         ${counting ? `<span class="vote-gate" data-gate style="--gate: ${HOLD_MS}ms; animation-delay: -${Math.round(hold.waited)}ms" aria-hidden="true"></span>` : ''}
-        <p class="vote-status"><span data-status>${shown}</span></p>
+        <p class="vote-status"><span data-status>${shown}</span>${missing ? ` <button class="link" type="button" data-a="side" data-side="${missing}">看作品 ${letter(missing)}</button>` : ''}<span class="keys-note">移到投票栏即可用快捷键</span></p>
         <div class="vote-actions">
           <button class="btn vote${mark('a')}" data-pick="a"${off}><kbd>A</kbd><span class="ab">A</span>更好</button>
           <button class="btn vote${mark('b')}" data-pick="b"${off}><span class="ab">B</span>更好<kbd>D</kbd></button>
-        </div>${items.every((it) => it.answer) ? '<button class="btn" type="button" data-a="submit">交卷</button>' : '<span></span>'}</div>`;
+        </div>${items.every((it) => it.answer) ? '<button class="btn primary" type="button" data-a="submit">交卷</button>' : '<span></span>'}</div>`;
     }
     function sync() {
       const text = status();
@@ -318,7 +323,7 @@ export function mount(root, ctx) {
       unload();
       st.unavailable = true;
       for (const body of $$('[data-body]', el)) body.innerHTML = '';
-      $('.arena-stage', el).innerHTML = empty('这一组的作品已下架', '需要重新开始考试。已有进度保留在记录里。', '<button class="btn primary" data-a="restart">重新开始</button><button class="btn" data-a="leave">退出考试</button>');
+      $('.arena-stage', el).innerHTML = `<div class="arena-cover">${empty('这一组的作品已下架', '需要重新开始考试。已有进度保留在记录里。', '<button class="btn primary" data-a="restart">重新开始</button><button class="btn" data-a="leave">退出考试</button>')}</div>`;
       live('');
       update();
     }
@@ -494,7 +499,7 @@ export function mount(root, ctx) {
     };
     el.addEventListener('click', onClick);
     const onKey = (e) => {
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.target.matches('input, textarea, select') || $('dialog[open]')) return;
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.repeat || e.target.matches('input, textarea, select') || $('dialog[open], .auth-overlay')) return;
       const key = e.key.toLowerCase();
       if (key === 'a' || key === 'd') {
         if (bothReady() && !open()) {
@@ -512,6 +517,7 @@ export function mount(root, ctx) {
     document.addEventListener('visibilitychange', onVisibility);
     const onResize = () => { drawSplit(); drawBar(); };
     addEventListener('resize', onResize);
+    const stopFrameKeys = watchFrameKeys(el, $('[data-bar]', el));
 
     function cleanup() {
       playGeneration++;
@@ -524,6 +530,7 @@ export function mount(root, ctx) {
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('visibilitychange', onVisibility);
       removeEventListener('resize', onResize);
+      stopFrameKeys();
       teardownPlay = () => {};
     }
     teardownPlay = cleanup;
@@ -541,7 +548,7 @@ export function mount(root, ctx) {
       ${passed
     ? `<h3>你已升为 ${levelText(1)}</h3><p>现在可以发起题目，之后的盲评选择也会计入精选榜。此前的选择不追溯。</p>
         <div class="exam-actions"><a class="btn primary" href="#/new">发起题目${icon('right')}</a><a class="btn" href="#/arena">继续盲评</a></div>`
-    : `<p class="exam-need">及格需要至少选对 ${need} 组</p><h3>还差一点</h3>
+    : `<h3>这次没有通过</h3><p class="exam-need">及格需要至少选对 ${need} 组，还差 ${need - correctCount} 组。</p>
         <ul class="checks is-plain">${TIPS.map((tip) => `<li>${tip}</li>`).join('')}</ul>
         <div class="exam-actions"><button class="btn primary" data-a="restart">重新考试</button><a class="btn" href="#/arena">先去盲评练练</a></div>
         <p class="fine">不限次数。每次重考都会重新抽题。</p>`}
