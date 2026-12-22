@@ -11,10 +11,10 @@ const chunk = (first, last) => source.slice(source.indexOf(first), source.indexO
 function environment(timeout) {
   let version = 1;
   const reads = [], notices = [], deadlines = [];
-  const e = { alive: true, DOMException, AbortController, voteController: null, readyRequest: null, state: { match: { id: 'current' }, busy: false, counted: 0, tally: {} },
+  const e = { alive: true, DOMException, AbortController, voteController: null, readyRequest: null, state: { match: { id: 'current' }, busy: false, tally: {} },
     accountVersion: () => version, platform: { user: { id: 'one' }, me: { votes: 10 }, totals: { votes: 20 } },
     task: { id: 'task' }, stopGate() {}, levelOf: () => 1, curatedKnown: () => null,
-    canVote: () => true, canSkip: () => true, update() {}, drawBar() {}, syncGate() {}, live() {}, status() {}, prefetch() { e.prefetches++; }, prefetches: 0,
+    rounds: () => [], canVote: () => true, canSkip: () => true, update() {}, drawBar() {}, syncGate() {}, live() {}, status() {}, prefetch() { e.prefetches++; }, prefetches: 0,
     next() { e.nexts++; }, nexts: 0, writeWithDeadline: (write, options) => writeWithDeadline(write, { ...options, timeout }),
     toast: message => notices.push(message), performance: { now: () => 0 }, document: { hidden: false },
     hold: { mark: (...value) => deadlines.push(value), resume() {} }, later() { assert.fail('a rejected write must wait for another user action'); },
@@ -195,4 +195,25 @@ test('holding an answer key acts once until a new keypress', () => {
   assert.deepEqual(picks, ['a']);
   e.press({ ...event, key: 'd' });
   assert.deepEqual(picks, ['a', 'b']);
+});
+
+test('signing in keeps a reveal on screen, and otherwise draws again once the sheet has closed', async () => {
+  const calls = [], none = () => {};
+  const sheet = new EventTarget();
+  const e = { alive: true, starting: false, frameLoads: new Map(), state: {}, platform: { user: null }, el: {}, Error, Object,
+    accountVersion: () => 2, pinned: none, resetGate: none, dropPrefetch: none, dropSkipReason: none, drawMode: none, drawHeads: none, drawBar: none,
+    drawMobileControls: none, loader: none, activeDraw: null, drawGeneration: 0, policyController: null, placeController: null, voteController: null,
+    humanSheet: null, notice: null, entryToken: '', $: () => null, $$: (selector) => (selector.startsWith('.auth-overlay') ? [sheet] : []),
+    revealed: () => Boolean(e.state.result), update: () => calls.push('update'), prefetch: () => calls.push('prefetch'),
+    showError: (error) => calls.push(error.code), note: (html) => calls.push(html), next: async () => { calls.push('next'); e.state.match = { id: 'fresh' }; } };
+  vm.runInNewContext(`let owner = 1;${chunk('  let guest = !platform.user;', '\n  setTask(task);')}\nglobalThis.change = changeAccount;`, e);
+  const pair = () => Object.assign(e.state, { match: { id: 'old' }, done: new Set() });
+  pair(); e.state.result = { a: {}, b: {} }; e.platform.user = { id: 'one' }; e.change();
+  assert.deepEqual(calls.splice(0), ['update', 'prefetch']); assert.equal(e.state.match.id, 'old');
+  e.platform.user = null; e.change();
+  assert.deepEqual(calls.splice(0), ['signed-out']); assert.equal(e.state.match, null);
+  pair(); e.platform.user = { id: 'one' }; e.change();
+  assert.deepEqual(calls, [], 'the sheet still covers the page'); assert.equal(e.state.match, null);
+  sheet.dispatchEvent(new Event('close')); await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls, ['next', '<span>已登录，重新抽了一组</span>']);
 });

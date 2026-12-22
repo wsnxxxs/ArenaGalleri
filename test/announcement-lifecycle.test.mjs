@@ -6,10 +6,11 @@ import vm from 'node:vm';
 const source = readFileSync(new URL('../site/announcements.js', import.meta.url), 'utf8');
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const entry = id => ({ id, title: `Announcement ${id}`, body: 'Body', publishedAt: '2026-10-23T00:00:00Z' });
-function environment({ aborts = false } = {}) {
+function environment({ aborts = false, read = '9999', hash = '#/' } = {}) {
   let version = 1, timerId = 0;
+  const page = { busy: false }, location = { hash };
   const reads = [], dialogs = [], deadlines = new Map(), intervals = new Map(), notices = [], identityListeners = [];
-  const document = Object.assign(new EventTarget(), { hidden: false, body: { append(dialog) { dialog.isConnected = true; } }, createElement() {
+  const document = Object.assign(new EventTarget(), { hidden: false, querySelector: () => (page.busy ? {} : null), body: { append(dialog) { dialog.isConnected = true; } }, createElement() {
     const dialog = Object.assign(new EventTarget(), { open: false, isConnected: false,
       setAttribute() {}, showModal() { this.open = true; }, focus() {}, remove() { this.isConnected = false; },
       close() { this.open = false; this.dispatchEvent(new Event('close')); }, querySelector(selector) { return selector === '[data-ann-form]' ? this.form : selector === '[name="title"]' ? { focus() {} } : null; },
@@ -23,7 +24,7 @@ function environment({ aborts = false } = {}) {
   } });
   const state = { AbortController, Event, document, window: new EventTarget(), locale: () => 'zh-CN', isSenior: () => true,
     accountVersion: () => version, onPlatformChange: listener => identityListeners.push(listener),
-    store: { get: () => '9999', set() {} }, esc: String, icon: () => '', backdropClick: () => () => false, renderAnnouncementMarkdown: String, console: { warn() {} },
+    location, store: { get: () => read, set(_, value) { read = value; } }, esc: String, icon: () => '', backdropClick: () => () => false, renderAnnouncementMarkdown: String, console: { warn() {} },
     toast: message => notices.push(message),
     setTimeout(fn, ms) { const id = ++timerId; deadlines.set(id, { fn, ms }); return id; }, clearTimeout: id => deadlines.delete(id),
     setInterval(fn, ms) { const id = ++timerId; intervals.set(id, { fn, ms }); return id; }, clearInterval: id => intervals.delete(id),
@@ -41,7 +42,11 @@ function environment({ aborts = false } = {}) {
   const compose = () => { state.ann.openAnnouncements(); const dialog = dialogs.at(-1); click(dialog, 'data-ann-add'); return dialog; };
   const submit = dialog => { const event = new Event('submit'); Object.defineProperty(event, 'target', { value: dialog.form }); dialog.dispatchEvent(event); };
   const visibility = hidden => { document.hidden = hidden; document.dispatchEvent(new Event('visibilitychange')); };
-  return { state, reads, dialogs, deadlines, intervals, notices, compose, submit, click, visibility, identity() { version++; identityListeners.forEach(listener => listener('identity')); } };
+  const go = (hash, busy = false) => {
+    location.hash = hash; page.busy = busy; state.window.dispatchEvent(new Event('hashchange'));
+    [...deadlines.values()].filter(timer => timer.ms === 800).forEach(timer => timer.fn());
+  };
+  return { state, page, go, reads, dialogs, deadlines, intervals, notices, compose, submit, click, visibility, identity() { version++; identityListeners.forEach(listener => listener('identity')); } };
 }
 
 test('visibility handlers exist during the first slow body; hidden cancels and a foreground read wins over a late response', async () => {
@@ -81,4 +86,25 @@ test('an earlier public poll cannot erase a successfully published announcement'
   const dialog = e.compose(); e.submit(dialog); e.reads[2].resolve({ entry: entry(8) }); await flush();
   assert.equal(polling.signal.aborted, true); assert.equal(e.state.ann.latestAnnouncement().id, 8);
   polling.resolve({ entries: [] }); await flush(); assert.equal(e.state.ann.latestAnnouncement().id, 8); assert.equal(e.notices.length, 1); e.visibility(true);
+});
+
+test('news waits for an ordinary page, and closing it in any way marks it read', async () => {
+  const e = environment({ read: '6', hash: '#/arena/chair' });
+  e.page.busy = true;
+  const starting = e.state.ann.startAnnouncements(); e.reads[0].resolve({ entries: [entry(7)] }); await starting;
+  assert.equal(e.dialogs.length, 0, 'a match keeps the news away');
+  e.go('#/submit/chair'); assert.equal(e.dialogs.length, 0, 'so does a form');
+  e.go('#/leaderboard'); assert.equal(e.dialogs.length, 1);
+  e.dialogs[0].close();
+  e.go('#/'); assert.equal(e.dialogs.length, 1, 'closed once, read for good');
+  e.visibility(true);
+});
+
+test('a first visit to an inner page is not interrupted by old news, only by later news', async () => {
+  const e = environment({ read: null, hash: '#/chair' });
+  const starting = e.state.ann.startAnnouncements(); e.reads[0].resolve({ entries: [entry(7)] }); await starting;
+  e.go('#/'); assert.equal(e.dialogs.length, 0);
+  e.visibility(true); e.visibility(false); e.reads[1].resolve({ entries: [entry(8), entry(7)] }); await flush();
+  assert.equal(e.dialogs.length, 1);
+  e.visibility(true);
 });

@@ -29,9 +29,10 @@ export function writeWithDeadline(write, { controller = new AbortController(), t
 
 // A side is ready only when its own document says so: the work shell forwards the plain
 // 'aob:work-ready' message from the work frame (after load, paint and settle, or the 8s fallback).
-// The native load event is only a hint. Timeout changes the recovery UI, never the voting gate; a
-// late ready can still recover, and replacing a side or leaving removes every old listener.
-export function watchFrameLoad(frame, { onReady, onLoad = () => {}, onSlow, timeout = 45_000, target = globalThis }) {
+// The native load event is only a hint. After the timeout the side offers a reload and keeps loading;
+// the voting gate never changes. A late ready can still recover, and replacing a side or leaving
+// removes every old listener.
+export function watchFrameLoad(frame, { onReady, onLoad = () => {}, onSlow, timeout = 20_000, target = globalThis }) {
   let done = false, stopped = false;
   const slow = () => { if (!stopped && !done) onSlow(); };
   const message = (event) => {
@@ -53,6 +54,22 @@ export function watchFrameLoad(frame, { onReady, onLoad = () => {}, onSlow, time
   frame.addEventListener('load', onLoad);
   frame.addEventListener('error', slow);
   return stop;
+}
+
+// A click inside a work hands the keyboard to its frame. `el` is marked meanwhile, and reaching for the card takes
+// the keys back; they are never forwarded, because works use them.
+export function watchFrameKeys(el, card) {
+  const inFrame = () => document.activeElement?.tagName === 'IFRAME';
+  const mark = () => setTimeout(() => el.classList.toggle('keys-away', inFrame()));
+  addEventListener('blur', mark);
+  addEventListener('focus', mark);
+  card.addEventListener('pointerenter', () => {
+    if (!inFrame()) return;
+    document.activeElement.blur();
+    window.focus();
+    el.classList.remove('keys-away');
+  });
+  return () => { removeEventListener('blur', mark); removeEventListener('focus', mark); };
 }
 
 // How long a reader has really looked at a loaded pair: a count that stands still while the page is

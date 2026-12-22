@@ -2931,10 +2931,11 @@ function placeOf(hash) {
   if (t && !a) return { key: p, name: '题目', up: benchmarkTask(t) ? `${LIBRARY.href}/${encodeURIComponent(t.category)}` : LIBRARY.href };
   if (t) return { key: a === 'exhibition' || a === 'sandtable' ? `${p}/stage` : `${p}/view`, up: taskHref(t) };
   if (p === 'submit' && DATA.tasks.some((x) => x.id === a)) return { key: `submit/${a}`, up: `#/${a}` };
-  if (p === 'arena' && a) return { key: `arena/${a}`, up: '#/arena' };
+  // The lobby's category (#/arena/type/<category>) also stays the same page.
+  if (p === 'arena' && a && a !== 'type') return { key: `arena/${a}`, up: '#/arena' };
   if (p === 'questions' && a === 'models' && b) return { key: `models/${b}`, name: '模型', up: `${LIBRARY.href}/models` };
   // The library's form, domain and model index ride in its address but leave it the same page.
-  const key = p === 'questions' ? p : [p, a].filter(Boolean).join('/');
+  const key = p === 'questions' || p === 'arena' ? p : [p, a].filter(Boolean).join('/');
   return { key, name: PAGE_NAMES[p], up: null };
 }
 // Keep each history entry, including forward entries, so browser traversal keeps its origin and scroll.
