@@ -709,7 +709,7 @@ function match(root, ctx, first, scope) {
       $(`[data-rail-dot="${side}"]`, el).classList.toggle('is-ready', Boolean(state.ready[side]));
     }
     el.classList.toggle('is-revealed', revealed());
-    $('[data-round]', el).textContent = state.match ? `第 ${state.round} 组 · ${revealed() ? '已揭晓' : state.result ? '已跳过' : '匿名'}` : '正在准备';
+    $('[data-round]', el).textContent = state.match ? `第 ${state.round} 组 · ${revealed() ? '已揭晓' : '匿名'}` : '正在准备';
   }
 
   function drawSide() {
