@@ -312,7 +312,6 @@ export default {
   '{count} 个模型 · {vendors} 家厂商': '{count} models · {vendors} providers',
   '全部 Harness（{count}）': 'All Harnesses ({count})', '全部服务商（{count}）': 'All service providers ({count})',
   '按模型厂商筛选': 'Filter by model provider', '截图对照': 'Compare screenshots',
-  '没有匹配的作品，请试试其他关键词或筛选条件。': 'No works match. Try another search or filter.',
   '还没有作品，点击本题的「上传作品」带来第一份答案。': 'No works yet. Click “Upload a work” to share the first answer.',
   '暂无截图。': 'No screenshots yet.',
   '这道题的盲评结果 · 按模型与推理档位分别计分': 'Blind-review results for this question · Scored by model and reasoning level',
@@ -714,4 +713,9 @@ export default {
   '正在重新载入…': 'Loading again…',
   '页面出错了，请刷新后重试。': 'Something went wrong. Refresh and try again.',
   '语言包没有载入，请检查网络后重试。': 'The language file did not load. Check your network and try again.',
+  '筛选': 'Filters',
+  '当前条件：': 'Filters: ',
+  '{count} 张截图': '{count} screenshots',
+  '回到顶部': 'Back to top',
+  '切换拍摄条件；点开大图后，左右滑动换作品，上下滑动换条件。': 'Switch capture conditions. In the image viewer, swipe sideways for works and up or down for conditions.',
 };

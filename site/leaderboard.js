@@ -1,5 +1,5 @@
 import { setPageTitle } from './i18n.js';
-import { routeParts } from './route-path.js';
+import { addressOf, addressState, routeParts } from './route-path.js';
 // Leaderboard: the full page (#/leaderboard[/<category>|/<task>][/<domain>], or #/leaderboard/<domain>)
 // and the panel on each task page.
 import { $, $$, brandMark, esc, formatDate, formatTime, icon, pad, store, vendorLine } from './ui.js';
@@ -872,24 +872,13 @@ export function mount(root, ctx) {
   if (costView) parts.pop();
   const [first = null, second = null] = parts;
   const rankHref = ['#/leaderboard', ...parts.map(encodeURIComponent)].join('/');
-  const query = () => location.hash.split('?')[1] ?? '';
-  const state = Object.fromEntries(new URLSearchParams(query()));
-  let nextState = null, stateTimer;
-  const flushState = () => {
-    clearTimeout(stateTimer);
-    if (!nextState) return;
-    const params = new URLSearchParams(Object.entries(nextState).filter(([, value]) => value));
-    const hash = `${location.hash.split('?')[0]}${params.size ? `?${params}` : ''}`;
-    nextState = null;
-    if (hash !== location.hash) history.replaceState(history.state, '', hash);
-  };
-  // Written a moment later: browsers limit how often an address may change while someone types.
-  const onState = (value) => { nextState = value; clearTimeout(stateTimer); stateTimer = setTimeout(flushState, 300); };
+  const address = addressState(), state = address.read();
+  const { write: onState, flush: flushState } = address;
   // Another view, domain or question of this board keeps the reader's unit, filters and search.
   const go = (href, control = null, replace = false) => {
     flushState();
     returnTo = control;
-    const target = query() ? `${href}?${query()}` : href;
+    const target = addressOf({ path: href, state: address.read() });
     if (replace) location.replace(target); else location.hash = target;
   };
   const setView = (view, replace = false) => go(view === 'cost' ? `${rankHref}/cost` : rankHref, replace ? null : `[data-board-view="${view}"]`, replace);
@@ -1138,7 +1127,7 @@ export function mount(root, ctx) {
     destroy: () => {
       destroyed = true;
       clearInterval(clock);
-      clearTimeout(stateTimer);
+      flushState();
       live?.destroy();
       board?.destroy();
       root.removeEventListener('change', onChange);

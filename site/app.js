@@ -37,7 +37,7 @@ import { watchViewerFrame } from './viewer-loading.js';
 import { costShown } from './usage.js';
 import { artifactRow, cardUsage, loadPricing, usageBlock, usageLine } from './usage-view.js';
 import { openUsageSheet } from './usage-entry.js';
-import { routeParts } from './route-path.js';
+import { addressOf, addressParts, addressState, routeParts } from './route-path.js';
 import { createDeferredMedia } from './deferred-media.js';
 import { cascade, flip, scene, settleIn, slideIn, zoomFrom } from './motion.js';
 
@@ -554,7 +554,11 @@ function readCatalog() {
 const exhibitedModels = () => readCatalog().exhibited;
 const sortModes = { added: '加入时间（最新在前）', vendor: '模型厂商（A–Z）', name: '模型名字（A–Z）', score: '榜单评分（高到低）' };
 const sortChoices = () => Object.entries(sortModes).filter(([value]) => value !== 'score' || platform.available);
-let resultSort = Object.hasOwn(sortModes, store.get('result-sort')) ? store.get('result-sort') : 'added';
+// Search, filters and order ride in the address (route-path.js). A value it does not know falls back to
+// the reader's saved choice, and that to the site's own.
+const address = addressState();
+const chosen = (choices, asked, key, usual) => [asked, store.get(key)].find((value) => Object.hasOwn(choices, value ?? '')) ?? usual;
+let resultSort = chosen(sortModes, null, 'result-sort', 'added');
 let previewMode = store.get('preview-mode') === 'screenshot' ? 'screenshot' : 'model';
 document.body.dataset.previewMode = previewMode;
 const sortControl = () => `<label class="result-sort">排序<select data-result-sort>${sortChoices().map(([value, text]) => `<option value="${value}"${value === resultSort ? ' selected' : ''}>${text}</option>`).join('')}</select></label>`;
@@ -578,11 +582,12 @@ function setResultSort(value) {
 // Cover: the work's own preview capture, else its first-screen capture, else the author's first
 // screenshot, else any other capture (work-preview-media.js).
 const cover = screenshotOf;
-// Works without a screenshot yet show their title instead of an empty frame.
+// Works without a screenshot show their title instead of an empty frame. A capture takes minutes, so
+// only a work of the last day can still be waiting for one.
 function coverHtml(r, cls = '', eager = false, task = null) {
   const src = task ? previewScreenshotOf(task, r) : cover(r);
   if (src) return img(src, r.title, cls, eager);
-  return `<div class="${cls} img-empty upload-cover"><b><span data-i18n-ignore>${esc(r.title)}</span></b><span>${platform.site?.capture ? '截图生成中' : '暂无截图'}</span></div>`;
+  return `<div class="${cls} img-empty upload-cover"><b><span data-i18n-ignore>${esc(r.title)}</span></b><span>${platform.site?.capture && Date.now() - Date.parse(r.addedAt) < 86_400_000 ? '截图生成中' : '暂无截图'}</span></div>`;
 }
 const taskHref = (t) => `#/${t.id}`;
 const viewHref = (t, a, b) => `#/${t.id}/${a}${b ? `/vs/${b}` : ''}`;
@@ -783,7 +788,7 @@ const pageEnd = () => `${footer()}</main></div>`;
 const searchControl = (type, placeholder, value = '') => `<label class="collection-search">${icon('search')}<input type="search" data-${type}-search aria-label="${placeholder}" placeholder="${placeholder}" value="${esc(value)}"></label>`;
 const questionSorts = { random: '随机排序', popularity: '热度（高到低）', recommended: '推荐（热门与探索）', date: '发布时间（最新在前）', works: '解答数量（多到少）', title: '题目名称（A–Z）' };
 const recommendationLabels = { popular: '热门', unanswered: '等你来测', explore: '待探索', recent: '新题' };
-const homeState = { category: '', subcategory: '', treeOpen: false, domain: '', solveStatus: '', model: '', unanswered: false, query: '', view: 'tasks', sort: Object.hasOwn(questionSorts, store.get('question-sort')) ? store.get('question-sort') : 'random', recommendationBatch: 0, modelQuery: '', vendor: '' };
+const homeState = { category: '', subcategory: '', treeOpen: false, domain: '', solveStatus: '', model: '', unanswered: false, query: '', view: 'tasks', sort: chosen(questionSorts, null, 'question-sort', 'random'), recommendationBatch: 0, modelQuery: '', vendor: '' };
 // Keep one random position per question until reload, including across filters and catalog updates.
 const questionRandomOrder = new Map();
 // Categories the library lists even before their first question, with what their empty view says.
@@ -875,6 +880,7 @@ const act = (kind, href, glyph, title, note, hint = '') => (href
   : `<span class="task-act is-off" aria-disabled="true"${hint ? ` title="${hint}"` : ''}><span class="task-act-mark" aria-hidden="true">${glyph}</span><span><b>${title}</b><small>${note}</small></span></span>`);
 
 // Filter selects share the task page's toolbar: the option text carries the label and count.
+const clearFilters = (attr) => `<button class="text-action clear-filters" type="button" ${attr} hidden>清除筛选</button>`;
 const selectControl = (name, aria, options) => `<label class="result-sort">${aria}<select data-${name} aria-label="${aria}">${options}</select></label>`;
 const option = (value, text, selected, suffix = null) => `<option${suffix === null ? '' : ` data-i18n-ignore data-i18n-option-original="${esc(text)}" data-i18n-option-suffix="${esc(suffix)}"`} value="${esc(value)}"${selected ? ' selected' : ''}>${esc(text)}${suffix === null ? '' : esc(suffix)}</option>`;
 // A card names its form, then its domains.
@@ -900,12 +906,14 @@ function rankedTasks(tasks = DATA.tasks, now = Date.now()) {
 
 const ALL_SUBCATEGORIES = '全部';
 // Form and domain ride in the address (#/questions/<category>/<subcategory>/<domain>, each may be left out),
-// as does the model index (#/questions/models), so a return or a shared link keeps them. Search
-// and the selects only survive a return; a fresh visit opens the whole library.
-function renderLibrary(scopes = [], fresh = true) {
-  if (fresh) Object.assign(homeState, { solveStatus: '', model: '', unanswered: false, query: '', modelQuery: '', vendor: '' });
-  if (!SOLVE_STATUS_MAP.has(homeState.solveStatus)) homeState.solveStatus = '';
-  homeState.view = scopes[0] === 'models' ? 'models' : 'tasks';
+// as does the model index (#/questions/models); search and the selects follow behind "?"
+// (?q=&status=&model=&unanswered=&sort=, the index ?q=&vendor=). A return, a reload and a shared link keep them all.
+function renderLibrary(scopes = []) {
+  const asked = address.read();
+  const index = scopes[0] === 'models';
+  Object.assign(homeState, { view: index ? 'models' : 'tasks', query: index ? '' : asked.q ?? '', modelQuery: index ? asked.q ?? '' : '',
+    solveStatus: SOLVE_STATUS_MAP.has(asked.status) ? asked.status : '', model: asked.model ?? '', unanswered: Boolean(asked.unanswered), vendor: asked.vendor ?? '',
+    sort: chosen(questionSorts, asked.sort, 'question-sort', 'random') });
   const restScopes = homeState.view === 'tasks' ? [...scopes] : [];
   const categories = libraryCategories();
   const catIdx = restScopes.findIndex((x) => categories.includes(x) || DATA.tasks.some((t) => t.category === x));
@@ -1059,13 +1067,13 @@ function renderLibrary(scopes = [], fresh = true) {
 
   root.innerHTML = `${libraryStart([{ text: '题库' }])}
       <section data-home-panel="tasks">
-        <div class="collection-heading"><div class="collection-title"><h2 id="h-tasks">全部题目</h2><span data-home-count title="解答数不计存疑作品">${DATA.tasks.length} 道题目</span></div>${platform.available ? '<div class="task-acts" data-home-blind></div>' : ''}</div>
+        <div class="collection-heading"><div class="collection-title"><h2 id="h-tasks">全部题目</h2><span data-home-count title="解答数不计存疑作品">${DATA.tasks.length} 道题目</span>${clearFilters('data-home-clear')}</div>${platform.available ? '<div class="task-acts" data-home-blind></div>' : ''}</div>
         ${taskToolbar}
         <div class="question-recommendation" data-question-recommendation><p>热门、新题与待探索题目穿插展示</p><button class="btn sm ghost" type="button" data-recommend-refresh>换一批</button></div>
         <div class="task-list">${newCard}${taskCards || (newCard ? '' : '<p class="muted">还没有题目。</p>')}</div>
         <div class="board-empty" data-home-empty hidden><h3>没有找到这道题</h3><p>${platform.available ? '换个关键词或筛选条件，或者把它发起成一道新题。' : '换个关键词或筛选条件，或浏览全部题目。'}</p><div class="board-empty-actions"><button class="btn" data-home-reset>清除筛选</button>${platform.available ? `<a class="btn primary" href="#/new">${icon('plus')}发起题目</a>` : ''}</div></div>
       </section>
-      <section data-home-panel="models" hidden><div class="collection-heading"><div class="collection-title"><h2 id="h-models">模型索引</h2><span data-model-count>${modelsByVendor.size} 家厂商 · ${exhibited.length} 个模型</span></div><span class="collection-caption">选一个模型，按题目查看它的作品</span></div>
+      <section data-home-panel="models" hidden><div class="collection-heading"><div class="collection-title"><h2 id="h-models">模型索引</h2><span data-model-count>${modelsByVendor.size} 家厂商 · ${exhibited.length} 个模型</span>${clearFilters('data-model-clear')}</div><span class="collection-caption">选一个模型，按题目查看它的作品</span></div>
         ${modelToolbar}<div class="dir-rows"></div>
         <div class="board-empty" data-model-empty hidden><h3>没有找到这个模型</h3><p>换个关键词，或查看全部厂商。</p><div class="board-empty-actions"><button class="btn" data-model-reset>清除筛选</button></div></div></section>
       ${footer()}
@@ -1102,6 +1110,17 @@ function renderLibrary(scopes = [], fresh = true) {
       if (blindMarkup !== html) { blind.innerHTML = html; blindMarkup = html; }
     }
   };
+  const narrowed = () => Boolean(homeState.query.trim() || homeState.domain || homeState.solveStatus || homeState.model);
+  // Where the choices of the moment are kept: the path names the place, the state what narrows it.
+  const placeNamed = () => {
+    if (homeState.view === 'models') return { path: `${LIBRARY.href}/models`, state: { q: homeState.modelQuery.trim(), vendor: homeState.vendor } };
+    const scopes = [homeState.category, homeState.subcategory, homeState.domain].filter(Boolean);
+    const sharedName = !homeState.subcategory && homeState.domain && subcategoriesOf(homeState.category).some((s) => s.name === homeState.domain);
+    return {
+      path: [LIBRARY.href, ...(sharedName ? [homeState.category, ALL_SUBCATEGORIES, homeState.domain] : scopes).map(encodeURIComponent)].join('/'),
+      state: { q: homeState.query.trim(), status: homeState.solveStatus, model: homeState.model, unanswered: homeState.unanswered && '1', sort: homeState.sort === 'random' ? '' : homeState.sort },
+    };
+  };
   const filterTasks = () => {
     const matchTask = search(homeState.query);
     const promptOnly = new Set();
@@ -1134,10 +1153,11 @@ function renderLibrary(scopes = [], fresh = true) {
     $('[data-question-recommendation]').hidden = homeState.sort !== 'recommended' || count === 0;
     $('#h-tasks').innerHTML = [homeState.category ? `<span>${esc(categoryLabel(homeState.category))}</span>` : '', homeState.subcategory ? `<span>${esc(homeState.subcategory)}</span>` : '', homeState.domain ? `<span>${esc(homeState.domain)}</span>` : '', homeState.solveStatus ? `<span>${esc(solveStatusMeta(homeState.solveStatus).label)}</span>` : '', homeState.model ? `<span data-i18n-ignore>${esc(MODELS.get(homeState.model)?.name)}</span>` : '', homeState.model && homeState.unanswered ? '<span>尚未回答</span>' : ''].filter(Boolean).join(' · ') || '全部题目';
     $('[data-home-count]').textContent = `${count} 道题目`;
+    $('[data-home-clear]').hidden = !narrowed();
     const emptyBox = $('[data-home-empty]');
     emptyBox.hidden = count > 0;
     if (!count) {
-      const bare = !homeState.query.trim() && !homeState.domain && !homeState.solveStatus && !homeState.model;
+      const bare = !narrowed();
       const empty = bare && !homeState.subcategory ? EMPTY_CATEGORY[homeState.category] : null;
       const emptySub = Boolean(bare && homeState.subcategory);
       $('h3', emptyBox).textContent = empty ? empty[0] : emptySub ? '该细分分类还没有题目' : '没有找到这道题';
@@ -1176,6 +1196,7 @@ function renderLibrary(scopes = [], fresh = true) {
     $('#h-models').toggleAttribute('data-i18n-ignore', Boolean(homeState.vendor));
     $('#h-models').textContent = homeState.vendor || '模型索引';
     $('[data-model-count]').textContent = `${vendorsShown} 家厂商 · ${models} 个模型`;
+    $('[data-model-clear]').hidden = !homeState.modelQuery.trim() && !homeState.vendor;
     $('[data-model-empty]').hidden = models > 0;
     $('[data-model-vendor]').value = homeState.vendor;
   };
@@ -1216,15 +1237,18 @@ function renderLibrary(scopes = [], fresh = true) {
     const scopes = homeState.view === 'tasks' ? [homeState.category, homeState.subcategory, homeState.domain].filter(Boolean) : [];
     const scopeCrumbs = homeState.view === 'models' ? [{ text: '模型索引' }] : scopes.map((x) => ({ text: categoryOf(x) ? categoryLabel(x) : x }));
     $('.topbar .crumbs').innerHTML = breadcrumbTrail(scopeCrumbs.length ? [LIBRARY, ...scopeCrumbs] : [{ text: '题库' }]);
-    const sharedName = !homeState.subcategory && homeState.domain && subcategoriesOf(homeState.category).some((s) => s.name === homeState.domain);
-    const written = sharedName ? [homeState.category, ALL_SUBCATEGORIES, homeState.domain] : scopes;
-    const address = [LIBRARY.href, ...(homeState.view === 'models' ? ['models'] : written.map(encodeURIComponent))].join('/');
-    if (location.hash !== address) history.replaceState(history.state, '', address);
+    const place = placeNamed();
+    if (place.path === addressParts(location.hash).path) address.write(place.state);
+    else history.replaceState(history.state, '', addressOf(place));
     previews?.setPaused(homeState.view !== 'tasks');
   };
   // Cards that stay move to their new places and new matches fade in (motion.js).
   const announce = () => say(homeState.view === 'tasks' ? $('[data-home-count]').textContent : $('[data-model-count]').textContent, 700);
-  const reflow = () => flip(root, filter, '.task-card, .dir-row');
+  const reflow = () => {
+    const place = placeNamed();
+    if (place.path !== addressParts(location.hash).path) pushPlace(addressOf(place));
+    flip(root, () => { filter(); resultsInView($('[data-home-panel]:not([hidden]) .collection-heading', root)); }, '.task-card, .dir-row');
+  };
   root.oninput = (event) => {
     if (event.target.matches('[data-home-search]')) homeState.query = event.target.value;
     else if (event.target.matches('[data-model-search]')) homeState.modelQuery = event.target.value;
@@ -1272,11 +1296,19 @@ function renderLibrary(scopes = [], fresh = true) {
     }
     if (domain) { homeState.domain = homeState.view === 'tasks' && homeState.domain === domain.dataset.homeDomain ? '' : domain.dataset.homeDomain; homeState.view = 'tasks'; }
     if (view) { homeState.view = view.dataset.homeView; homeState.category = ''; homeState.subcategory = ''; homeState.treeOpen = false; homeState.domain = ''; }
-    if (event.target.closest('[data-home-reset]')) { homeState.category = ''; homeState.subcategory = ''; homeState.treeOpen = false; homeState.domain = ''; homeState.solveStatus = ''; homeState.model = ''; homeState.unanswered = false; homeState.query = ''; $('[data-home-search]').value = ''; }
-    if (event.target.closest('[data-model-reset]')) { homeState.vendor = ''; homeState.modelQuery = ''; $('[data-model-search]').value = ''; }
+    if (view?.matches('a')) { if (!plainClick(event)) return; event.preventDefault(); }
+    const clear = event.target.closest('[data-home-reset], [data-home-clear], [data-model-reset], [data-model-clear]');
+    if (clear && homeState.view === 'tasks') {
+      // A category without any question has nothing to clear but itself.
+      if (!narrowed()) { homeState.category = ''; homeState.subcategory = ''; homeState.treeOpen = false; }
+      Object.assign(homeState, { domain: '', solveStatus: '', model: '', unanswered: false, query: '' });
+      $('[data-home-search]').value = '';
+    }
+    if (clear && homeState.view === 'models') { homeState.vendor = ''; homeState.modelQuery = ''; $('[data-model-search]').value = ''; }
     if (event.target.closest('[data-recommend-refresh]')) homeState.recommendationBatch++;
     if (event.target.closest('[data-home-unanswered]')) homeState.unanswered = !homeState.unanswered;
-    if (category || subBtn || domain || view || event.target.closest('[data-home-reset], [data-model-reset], [data-recommend-refresh], [data-home-unanswered]')) { reflow(); announce(); }
+    if (category || subBtn || domain || view || clear || event.target.closest('[data-recommend-refresh], [data-home-unanswered]')) { reflow(); announce(); }
+    if (clear) focusHeading($('[data-home-panel]:not([hidden]) h2', root));
   };
   filter();
   window.addEventListener('localechange', () => { search = createQuestionSearch(); filter(); }, { signal: controller.signal });
@@ -1356,9 +1388,13 @@ function renderLibrary(scopes = [], fresh = true) {
 }
 
 // ---- task -----------------------------------------------------------------------------
-const taskState = { task: null, cond: null, vendor: '', harness: '', provider: '', query: '', picks: [], shown: null, promptVariant: null, promptOpener: null, variants: new Map(), open: new Set(), view: store.get('task-view') === 'family' ? 'family' : 'featured' };
+const taskState = { task: null, cond: null, vendor: '', harness: '', provider: '', query: '', picks: [], shown: null, promptVariant: null, promptOpener: null, variants: new Map(), open: new Set(), view: 'featured', more: false };
 const selectedVariant = (t) => variantsOf(t).find((variant) => variant.id === taskState.promptVariant);
 const selectedPrompt = (t) => selectedVariant(t)?.prompt ?? t.prompt;
+// Lines that only name a section ("【任务】", "# Task") are marked where they open the prompt: the two-line
+// preview on phones skips them (studio.css).
+const promptHtml = (t) => linkReferences(selectedPrompt(t), t.references, t.id)
+  .replace(/^(?:\s*(?:【[^】\n]*】|#{1,6} [^\n]*|\*\*[^\n*]*\*\*|[^\n：:。，]{1,16}[：:])[ \t]*\n)+\s*/, '<span class="prompt-lead">$&</span>');
 // Each model leads with one work (per review group); its other works follow, folded until opened.
 const foldKey = (r) => `${r.status}|${modelKey(r)}`;
 function byFold(results) {
@@ -1469,6 +1505,7 @@ function activatePanel(name, updateHash = true) {
   resultPreviews?.setPaused(target !== 'results');
   if (target === 'board') mountTaskBoard();
   if (target === 'cost') mountTaskUsage();
+  if (target === 'shots') showShots(DATA.tasks.find((item) => item.id === taskState.task));
   if (target === 'results') {
     const task = DATA.tasks.find((item) => item.id === taskState.task);
     if (task) void loadTaskScores(task);
@@ -1476,8 +1513,8 @@ function activatePanel(name, updateHash = true) {
   deferredMedia.refresh(root);
   if (updateHash) {
     // The usage view has its own address (#/<task>/usage, or /cost once amounts show); the others ride after a second #.
-    const base = `#${location.hash.split('#')[1].replace(/\/(?:usage|cost)$/, '')}`;
-    history.replaceState(history.state, '', target === 'results' ? base : target === 'cost' ? `${base}/${usageView?.shown() ? 'cost' : 'usage'}` : `${base}#${target}`);
+    const { path, state } = addressParts(location.hash), base = path.replace(/\/(?:usage|cost)$/, '');
+    history.replaceState(history.state, '', addressOf({ path: target === 'cost' ? `${base}/${usageView?.shown() ? 'cost' : 'usage'}` : base, state, panel: ['results', 'cost'].includes(target) ? '' : target }));
   }
 }
 
@@ -1545,6 +1582,11 @@ async function mountTaskBoard() {
     if (body.isConnected) void showLoadFailure(body, error, '榜单加载失败');
   }
 }
+const usageAddress = /\/(?:usage|cost)$/;
+function renameUsage(name) {
+  const here = addressParts(location.hash);
+  if (usageAddress.test(here.path)) history.replaceState(history.state, '', addressOf({ ...here, path: here.path.replace(usageAddress, `/${name}`) }));
+}
 // The usage view loads with the price table and the server's switch for amounts (task-usage.js).
 async function mountTaskUsage() {
   const body = $('#usage-body');
@@ -1559,30 +1601,42 @@ async function mountTaskUsage() {
     if (!body.isConnected) return;
     // Amounts off: the view is 用量 and an old /cost address becomes /usage, as the leaderboard's /cost returns to its ranking.
     if (!usageView.shown()) {
-      if (/\/cost$/.test(location.hash.split('#')[1])) history.replaceState(history.state, '', `#${location.hash.split('#')[1].replace(/\/cost$/, '/usage')}`);
+      renameUsage('usage');
       return;
     }
     // Amounts are on: the view is 花费 and its address says /cost.
     $('[data-go="cost"] [data-usage-label]')?.replaceChildren('花费');
-    if (/\/usage$/.test(location.hash.split('#')[1])) history.replaceState(history.state, '', `#${location.hash.split('#')[1].replace(/\/usage$/, '/cost')}`);
+    renameUsage('cost');
   } catch (error) {
     if (body.isConnected) void showLoadFailure(body, error, '用量加载失败');
   }
 }
 
-function shotGrid(t) {
-  const cond = t.conditions.find((c) => c.id === taskState.cond) ?? t.conditions[0];
-  if (!cond) return '';
-  const shots = t.results.filter((r) => r.captures[cond.id]);
-  if (!shots.length) return '<p class="muted empty-note">该条件下暂无截图。</p>';
-  return `<div class="shot-grid${cond.mobile ? ' phones' : ''}">${shots.map((r) => {
-    const src = r.captures[cond.id];
-    const zoom = cond.mobile ? '' : previewZoomKind(t, src);
-    return `<figure class="shot">
-      <button class="shot-img" data-shot="${esc(r.id)}"${zoom ? ` data-preview-zoom="${zoom}"` : ''} aria-label="放大查看 ${esc(label(r))} · ${esc(cond.label)}">${img(src, `${label(r)} · ${cond.label}`)}</button>
-      <figcaption><b><span data-i18n-ignore>${esc(r.title)}</span></b><span><span data-i18n-ignore>${esc(label(r))}</span>${r.status !== 'verified' ? ` · ${STATUS[r.status].label}` : ''}</span><a href="${viewHref(t, r.id)}">在线预览</a></figcaption>
-    </figure>`;
-  }).join('')}</div>`;
+// The comparison lists the works of the question's own search and filters, in its order. Like the cards,
+// each picture has a frame from the start and is drawn when it comes near the screen.
+let shotFiller = null;
+const shotCondition = (t) => t.conditions.find((c) => c.id === taskState.cond) ?? t.conditions[0];
+function shotCard(t, r) {
+  const cond = shotCondition(t), src = r.captures[cond.id];
+  const zoom = cond.mobile ? '' : previewZoomKind(t, src);
+  return `<button class="shot-img" data-shot="${esc(r.id)}"${zoom ? ` data-preview-zoom="${zoom}"` : ''} aria-label="放大查看 ${esc(label(r))} · ${esc(cond.label)}">${img(src, `${label(r)} · ${cond.label}`)}</button>
+    <figcaption><b><span data-i18n-ignore>${esc(label(r))}</span></b><span><span data-i18n-ignore>${esc(ownTitle(r))}</span>${r.status !== 'verified' ? `${ownTitle(r) ? ' · ' : ''}<span>${STATUS[r.status].label}</span>` : ''}</span><a href="${viewHref(t, r.id)}">在线预览</a></figcaption>`;
+}
+function showShots(t) {
+  const grid = $('#shot-grid'), cond = shotCondition(t);
+  if (!grid || $('#shots').hidden) return;
+  const key = `${cond.id} ${resultSort}`, matches = new Set(matchingWorks(t).map((r) => r.id));
+  if (grid.dataset.drawn !== key) {
+    grid.dataset.drawn = key;
+    grid.classList.toggle('phones', Boolean(cond.mobile));
+    grid.innerHTML = displayedResults(t).filter((r) => r.captures[cond.id]).map((r) => `<figure class="shot" data-shot-of="${esc(r.id)}"></figure>`).join('');
+  }
+  const shots = [...grid.children];
+  for (const shot of shots) shot.hidden = !matches.has(shot.dataset.shotOf);
+  const listed = shots.filter((shot) => !shot.hidden);
+  $('#shot-count').textContent = `${listed.length} 张截图`;
+  $('#shot-none').hidden = listed.length > 0 || !matches.size;
+  shotFiller.show(listed);
 }
 
 // Staff see the task's blind pool and how many published works stay out of it.
@@ -1704,8 +1758,9 @@ function familyView(t) {
     </section>`).join('')}</div>
     ${questioned.length ? resultGroup(t, GROUPS[2], questioned) : ''}`;
 }
-const viewControl = (t) => !hasLineage(t) ? '' : `<div class="seg task-view" role="group" aria-label="作品排列">${[['featured', '精选', '每个模型先看一件代表作'], ['family', '同门', '按厂商分组，同一家按系列与版本排开']]
-  .map(([value, text, hint]) => `<button data-task-view="${value}" aria-pressed="${value === (familyShown(t) ? 'family' : 'featured')}" title="${hint}">${text}</button>`).join('')}</div>`;
+const TASK_VIEWS = { featured: ['精选', '每个模型先看一件代表作'], family: ['同门', '按厂商分组，同一家按系列与版本排开'] };
+const viewControl = (t) => !hasLineage(t) ? '' : `<div class="seg task-view" role="group" aria-label="作品排列">${Object.entries(TASK_VIEWS)
+  .map(([value, [text, hint]]) => `<button data-task-view="${value}" aria-pressed="${value === (familyShown(t) ? 'family' : 'featured')}" title="${hint}">${text}</button>`).join('')}</div>`;
 // 同门 keeps its own order, so the sort waits until the reader returns to 精选.
 function syncTaskView(t) {
   const family = familyShown(t);
@@ -1739,7 +1794,7 @@ function showTaskUsage(t) {
   if (!nav || !panel) return;
   nav.insertAdjacentHTML('afterend', usageNav(t));
   panel.insertAdjacentHTML('afterend', usageSection(t));
-  if (/\/(?:usage|cost)$/.test(location.hash.split('#')[1])) activatePanel('cost', false);
+  if (usageAddress.test(addressParts(location.hash).path)) activatePanel('cost', false);
 }
 // Cards drawn before the metrics arrived gain their usage line under the source; the rest stay as they are.
 function showCardUsage(t) {
@@ -1754,7 +1809,7 @@ function showCardUsage(t) {
 // Filters, chosen works and the prompt version belong to one question; another one starts clean.
 function enterTask(t) {
   if (taskState.task === t.id) return;
-  Object.assign(taskState, { task: t.id, vendor: '', harness: '', provider: '', query: '', picks: [], shown: null, promptVariant: variantsOf(t)[0]?.id, promptOpener: null, variants: new Map(), open: new Set() });
+  Object.assign(taskState, { task: t.id, vendor: '', harness: '', provider: '', query: '', picks: [], shown: null, promptVariant: variantsOf(t)[0]?.id, promptOpener: null, variants: new Map(), open: new Set(), more: false });
   document.body.classList.remove('has-prompt-modal');
   taskScores = new Map();
 }
@@ -1805,6 +1860,9 @@ function patchTask(t) {
 }
 function renderTask(t) {
   enterTask(t);
+  const asked = address.read();
+  Object.assign(taskState, { query: asked.q ?? '', vendor: asked.vendor ?? '', harness: asked.harness ?? '', provider: asked.provider ?? '', view: chosen(TASK_VIEWS, asked.view, 'task-view', 'featured') });
+  resultSort = chosen(Object.fromEntries(sortChoices()), asked.sort, 'result-sort', 'added');
   taskState.cond = t.conditions.some((c) => c.id === taskState.cond) ? taskState.cond : t.conditions[0]?.id;
   const vendorCounts = new Map();
   for (const r of t.results) vendorCounts.set(vendorOf(r), (vendorCounts.get(vendorOf(r)) ?? 0) + 1);
@@ -1820,6 +1878,12 @@ function renderTask(t) {
   leadWork = coverLead(t);
   drawnReactions = reactionsNow();
   foldChips.clear();
+  // The works and the screenshots are two views of one search, so both carry these controls.
+  const vendorSelect = `<label class="result-sort">厂商<select data-vendor-filter aria-label="按模型厂商筛选">
+        <option value="">全部厂商（${t.results.length}）</option>
+        ${vendors.map((v) => `<option value="${esc(v)}">${esc(v)}（${vendorCounts.get(v)}）</option>`).join('')}
+      </select></label>`;
+  const filterEmpty = '<div class="board-empty" data-filter-empty hidden><h3>没有匹配的作品</h3><p data-filter-named></p><div class="board-empty-actions"><button class="btn" type="button" data-clear-filters>清除筛选</button></div></div>';
 
   root.innerHTML = `${header([LIBRARY, { text: t.title, original: true }], false, 'questions')}<div class="app-layout task-layout">
     <aside class="app-sidebar">
@@ -1843,32 +1907,34 @@ function renderTask(t) {
           ${variantsOf(t).length ? `<div class="seg" role="group" aria-label="提示词版本">${variantsOf(t).map((variant) => `<button type="button" data-prompt-variant="${esc(variant.id)}" aria-pressed="${variant.id === taskState.promptVariant}"><span data-i18n-ignore>${esc(variant.label)}</span></button>`).join('')}</div>` : ''}
           <button class="text-action side-prompt-open" type="button" data-open-prompt="sidebar" aria-haspopup="dialog" aria-expanded="${Boolean(taskState.promptOpener)}">浮窗查看</button><button class="text-action side-prompt-more" type="button" data-prompt-more aria-expanded="false">展开</button><button class="text-action" type="button" data-copy="short"><span data-copy-label>复制</span></button></div>
         ${referenceSheet(t.references, { key: t.id, credit: t.referenceCredit })}
-        <pre data-i18n-ignore data-prompt-text>${linkReferences(selectedPrompt(t), t.references, t.id)}</pre>
+        <pre data-i18n-ignore data-prompt-text>${promptHtml(t)}</pre>
       </section>
     </aside>
     <main class="workspace page">
     <section id="results" data-panel="results" class="collection-panel">
-      <div class="collection-heading"><div class="collection-title"><h2 id="filter-heading">全部作品</h2><span id="filter-count">${t.results.length} 件作品</span>${aigcLabel()}</div><div class="task-acts">${taskActions(t)}</div></div>
-      <div class="collection-toolbar">${searchControl('work', '搜索模型或作品', taskState.query)}<div class="toolbar-actions">${viewControl(t)}${previewControl()}<label class="result-sort">厂商<select data-vendor-filter aria-label="按模型厂商筛选">
-        <option value="">全部厂商（${t.results.length}）</option>
-        ${vendors.map((v) => `<option value="${esc(v)}"${v === taskState.vendor ? ' selected' : ''}>${esc(v)}（${vendorCounts.get(v)}）</option>`).join('')}
-      </select></label><label class="result-sort">Harness<select data-harness-filter aria-label="按 Harness 筛选">
+      <div class="collection-heading"><div class="collection-title"><h2 id="filter-heading">全部作品</h2><span id="filter-count">${t.results.length} 件作品</span>${clearFilters('data-clear-filters')}${aigcLabel()}</div><div class="task-acts">${taskActions(t)}</div></div>
+      <div class="collection-toolbar">${searchControl('work', '搜索模型或作品', taskState.query)}<div class="toolbar-actions">${viewControl(t)}
+      <button class="btn sm ghost filter-toggle" type="button" data-more-filters aria-expanded="${taskState.more}" aria-controls="more-filters">筛选<span class="nav-count" data-filter-total hidden></span></button>
+      <div class="more-filters" id="more-filters">${previewControl()}${vendorSelect}<label class="result-sort">Harness<select data-harness-filter aria-label="按 Harness 筛选">
         <option value="">全部 Harness（${t.results.length}）</option>
         ${harnessChoices.map(([key, item]) => `<option value="${esc(key)}"${key === taskState.harness ? ' selected' : ''}>${esc(item.name)}（${item.count}）</option>`).join('')}
       </select></label><label class="result-sort">服务商<select data-provider-filter aria-label="按服务商筛选">
         <option value="">全部服务商（${t.results.length}）</option>
         ${providerChoices.map(([key, item]) => `<option value="${esc(key)}"${key === taskState.provider ? ' selected' : ''}>${esc(item.name)}（${item.count}）</option>`).join('')}
-      </select></label>${sortControl()}</div></div>
+      </select></label>${sortControl()}</div></div></div>
       <p class="fine" role="status" data-score-state hidden></p>
       <div data-results>${familyShown(t) ? familyView(t) : resultGroups(t)}</div>
-      <p class="muted filter-empty" hidden>${t.results.length ? '没有匹配的作品，请试试其他关键词或筛选条件。' : '还没有作品，点击本题的「上传作品」带来第一份答案。'}</p>
+      ${t.results.length ? filterEmpty : '<p class="muted filter-empty">还没有作品，点击本题的「上传作品」带来第一份答案。</p>'}
     </section>
 
     ${t.conditions.length ? `<section id="shots" data-panel="shots" class="block wrap" hidden>
-      <div class="block-head"><h2>截图对照</h2><p>切换拍摄条件；点开大图后，←/→ 换作品，↑/↓ 换条件。</p></div>
-      <div class="seg" role="group" aria-label="截图条件">${t.conditions.map((c) => `<button data-cond="${esc(c.id)}" aria-pressed="${c.id === taskState.cond}">${esc(c.label)}</button>`).join('')}</div>
+      <div class="block-head"><h2>截图对照</h2><span class="shot-note"><span id="shot-count"></span>${clearFilters('data-clear-filters')}</span><p><span class="when-pointer">切换拍摄条件；点开大图后，←/→ 换作品，↑/↓ 换条件。</span><span class="when-touch">切换拍摄条件；点开大图后，左右滑动换作品，上下滑动换条件。</span></p></div>
+      ${hasCaptures ? `<div class="collection-toolbar">${searchControl('work', '搜索模型或作品', taskState.query)}<div class="toolbar-actions">${vendorSelect}</div></div>` : ''}
+      <div class="seg shot-conditions" role="group" aria-label="截图条件">${t.conditions.map((c) => `<button data-cond="${esc(c.id)}" aria-pressed="${c.id === taskState.cond}">${esc(c.label)}</button>`).join('')}</div>
       <p class="cond-note" id="cond-note">${esc(t.conditions.find((c) => c.id === taskState.cond)?.note ?? '')}</p>
-      <div id="shot-grid">${hasCaptures ? shotGrid(t) : '<p class="muted">暂无截图。</p>'}</div>
+      <div id="shot-grid" class="shot-grid"></div>
+      <p id="shot-none" class="muted empty-note" hidden>${hasCaptures ? '该条件下暂无截图。' : '暂无截图。'}</p>
+      ${filterEmpty}
       ${captureNotes.length ? `<p class="fine">${captureNotes.join('<br />')}</p>` : ''}
       <p class="fine">自动截图可能使用软件渲染；实际光影与帧率请以在线预览为准。</p>
     </section>` : ''}
@@ -1891,7 +1957,7 @@ function renderTask(t) {
       </div>
       <div class="prompt-sheet-body">
         ${referenceSheet(t.references, { key: t.id, credit: t.referenceCredit })}
-        <pre class="prompt-sheet-text" data-i18n-ignore data-prompt-text>${linkReferences(selectedPrompt(t), t.references, t.id)}</pre>
+        <pre class="prompt-sheet-text" data-i18n-ignore data-prompt-text>${promptHtml(t)}</pre>
       </div>
     </div>
   </div>`;
@@ -1921,10 +1987,17 @@ function renderTask(t) {
   void loadMetrics().then((info) => { showTaskUsage(t); if (info.supported) showCardUsage(t); });
   const byId = new Map(t.results.map((r) => [r.id, r]));
   resultFiller = cardFiller((card) => { card.innerHTML = resultCard(t, byId.get(card.dataset.id)); dressResult(card); });
+  shotFiller = cardFiller((shot) => { shot.innerHTML = shotCard(t, byId.get(shot.dataset.shotOf)); });
   syncTaskView(t);
   filterResults(t);
   syncPicks(t);
   const announce = () => say($('#filter-count').textContent, 700);
+  const resultsHeading = () => $('[data-panel]:not([hidden]) :is(.collection-heading, .block-head)', root);
+  const refilter = () => {
+    flip(root, () => { filterResults(t); resultsInView(resultsHeading()); });
+    announce();
+    updateResultPreviews(t);
+  };
 
   root.oninput = (e) => {
     if (!e.target.matches('[data-work-search]')) return;
@@ -1936,23 +2009,34 @@ function renderTask(t) {
 
   root.onchange = (e) => {
     if (e.target.matches('[data-task-curated]')) return void saveTaskCurated(e.target);
-    if (e.target.matches('[data-vendor-filter]')) { taskState.vendor = e.target.value; flip(root, () => filterResults(t)); announce(); updateResultPreviews(t); }
-    if (e.target.matches('[data-harness-filter]')) { taskState.harness = e.target.value; flip(root, () => filterResults(t)); announce(); updateResultPreviews(t); }
-    if (e.target.matches('[data-provider-filter]')) { taskState.provider = e.target.value; flip(root, () => filterResults(t)); announce(); updateResultPreviews(t); }
+    const filter = ['vendor', 'harness', 'provider'].find((name) => e.target.matches(`[data-${name}-filter]`));
+    if (filter) { taskState[filter] = e.target.value; refilter(); }
     if (!e.target.matches('[data-result-sort]')) return;
     setResultSort(e.target.value);
-    flip(root, () => applySort(t));
+    keepAddress(t);
+    flip(root, () => { applySort(t); resultsInView(resultsHeading()); });
     if (resultSort === 'score') void loadTaskScores(t);
     else cancelTaskScores();
   };
   root.onclick = (e) => {
     if (e.target.closest('[data-task-score-retry]')) { cancelTaskScores(); void loadTaskScores(t); return; }
+    if (e.target.closest('[data-clear-filters]')) {
+      Object.assign(taskState, { query: '', vendor: '', harness: '', provider: '' });
+      refilter();
+      focusHeading($('h2', resultsHeading()));
+      return;
+    }
+    const moreFilters = e.target.closest('[data-more-filters]');
+    if (moreFilters) {
+      taskState.more = !taskState.more;
+      moreFilters.setAttribute('aria-expanded', String(taskState.more));
+    }
     const promptVariant = e.target.closest('[data-prompt-variant]');
     if (promptVariant) {
       taskState.promptVariant = promptVariant.dataset.promptVariant;
       $$('[data-prompt-variant]', root).forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.promptVariant === taskState.promptVariant)));
-      const promptHtml = linkReferences(selectedPrompt(t), t.references, t.id);
-      $$('[data-prompt-text]', root).forEach((node) => { node.innerHTML = promptHtml; });
+      const prompt = promptHtml(t);
+      $$('[data-prompt-text]', root).forEach((node) => { node.innerHTML = prompt; });
     }
     const opener = e.target.closest('[data-open-prompt]');
     if (opener) { setPromptOpen(opener); return; }
@@ -1976,6 +2060,7 @@ function renderTask(t) {
       store.set('task-view', taskState.view);
       $('[data-results]').innerHTML = familyShown(t) ? familyView(t) : resultGroups(t);
       syncTaskView(t); filterResults(t); syncPicks(t); settleImages(); updateResultPreviews(t);
+      resultsInView(resultsHeading());
       cascade($('[data-results]'));
     }
     const resultVariant = e.target.closest('[data-result-variant]');
@@ -2020,7 +2105,12 @@ function renderTask(t) {
       taskState.cond = cond.dataset.cond;
       $$('[data-cond]').forEach((el) => el.setAttribute('aria-pressed', String(el === cond)));
       $('#cond-note').textContent = t.conditions.find((c) => c.id === taskState.cond)?.note ?? '';
-      if (hasCaptures) { $('#shot-grid').innerHTML = shotGrid(t); settleImages(); cascade($('#shot-grid'), '.shot'); }
+      // The same work stays on screen, so conditions can be compared halfway down the list.
+      const place = placeNow();
+      showShots(t);
+      settleImages();
+      land(place);
+      cascade($('#shot-grid'), '.shot');
     }
     const shot = e.target.closest('[data-shot]');
     if (shot) openCompareLightbox(t, shot.dataset.shot);
@@ -2140,12 +2230,13 @@ function renderBackendTask(t) {
 function taskPage(t) {
   if (benchmarkTask(t)) return renderBackendTask(t);
   const onPromptKey = renderTask(t);
-  activatePanel(/\/(?:usage|cost)$/.test(location.hash.split('#')[1]) ? 'cost' : location.hash.split('#')[2], false);
+  const { path, panel } = addressParts(location.hash);
+  activatePanel(usageAddress.test(path) ? 'cost' : panel, false);
   document.addEventListener('keydown', onPromptKey);
   return {
     scoreTask: t.id,
     ready: updateResultPreviews(t),
-    fill: () => resultFiller?.near(),
+    fill() { resultFiller?.near(); shotFiller?.near(); },
     onPlatformChange(reason, change) {
       if (change.redraw) { void route({ keepScroll: true }); return; }
       if (reason === 'pricing') showCardUsage(t);
@@ -2168,6 +2259,8 @@ function taskPage(t) {
       activeResultPreviewId = null;
       resultFiller?.destroy();
       resultFiller = null;
+      shotFiller?.destroy();
+      shotFiller = null;
       document.body.classList.remove('has-tray');
     },
   };
@@ -2181,16 +2274,28 @@ function applySort(t) {
     if (order.some((card, i) => grid.children[i] !== card)) grid.append(...order);
   });
   resultPreviews?.refresh();
+  if (taskState.shown) taskState.shown.ids = matchingWorks(t, sorted).map((r) => r.id);
 }
 
-function filterResults(t) {
-  const displayed = displayedResults(t);
-  const shown = displayed.filter((r) => (!taskState.vendor || vendorOf(r) === taskState.vendor)
+const matchingWorks = (t, displayed = displayedResults(t)) => displayed.filter((r) => (!taskState.vendor || vendorOf(r) === taskState.vendor)
     && (!taskState.harness || sourceKey(r, 'harness', 'harnessName') === taskState.harness)
     && (!taskState.provider || providerKey(r) === taskState.provider)
     && textMatches(taskState.query, [label(r), r.title, r.summary, vendorOf(r), harnessOf(r)?.name, providerOf(r)?.name].join(' ')));
+const keepAddress = (t) => address.write({ q: taskState.query.trim(), vendor: taskState.vendor, harness: taskState.harness, provider: taskState.provider, sort: resultSort === 'added' ? '' : resultSort, view: familyShown(t) && 'family' });
+// The conditions in force, as the empty list names them.
+function filtersNamed(t) {
+  const { query, vendor, harness, provider } = taskState;
+  const source = t.results.find((r) => sourceKey(r, 'harness', 'harnessName') === harness);
+  return [query.trim() && `<span data-i18n-ignore>“${esc(query.trim())}”</span>`, vendor && `<span>${esc(vendor)}</span>`,
+    harness && `<span>Harness</span> <span>${esc((source && harnessOf(source)?.name) ?? '未注明')}</span>`,
+    provider && `<span>服务商</span> <span>${esc(PROVIDERS.get(provider)?.name ?? '未注明')}</span>`].filter(Boolean);
+}
+function filterResults(t) {
+  const displayed = displayedResults(t);
+  const shown = matchingWorks(t, displayed);
+  keepAddress(t);
   // A filter or search lists every match; otherwise each model shows its lead work. 同门 lists them all.
-  const filtering = Boolean(taskState.vendor || taskState.harness || taskState.provider || taskState.query.trim());
+  const conditions = filtersNamed(t), filtering = conditions.length > 0;
   const unfolded = filtering || familyShown(t);
   const matches = new Set(shown.map((r) => r.id));
   // The viewer walks these matches in this order (createViewer).
@@ -2228,12 +2333,21 @@ function filterResults(t) {
     wrap.hidden = !$$('.result', wrap).some((el) => !el.hidden);
     $('[data-group-count]', wrap).textContent = $$('.result', wrap).filter((el) => matches.has(el.dataset.id)).length;
   });
-  $('[data-vendor-filter]').value = taskState.vendor;
+  $$('[data-vendor-filter]').forEach((select) => { select.value = taskState.vendor; });
+  $$('[data-work-search]').forEach((input) => { if (input.value !== taskState.query) input.value = taskState.query; });
   $('[data-harness-filter]').value = taskState.harness;
   $('[data-provider-filter]').value = taskState.provider;
   $('#filter-heading').textContent = taskState.vendor || '全部作品';
   $('#filter-count').textContent = variantsOf(t).length ? `${modelCount(shown)} 个模型 · ${shown.length} 组结果 · ${t.results.length} 份作品` : `${modelCount(shown)} 个模型 · ${shown.length} 件作品`;
-  $('.filter-empty').hidden = shown.length > 0;
+  $$('.clear-filters').forEach((button) => { button.hidden = !filtering; });
+  // Behind the phone's 筛选 button; the search stays in view and counts for itself.
+  const folded = [taskState.vendor, taskState.harness, taskState.provider].filter(Boolean).length;
+  Object.assign($('[data-filter-total]'), { hidden: !folded, textContent: folded });
+  $$('[data-filter-empty]').forEach((empty) => {
+    empty.hidden = shown.length > 0 || !filtering;
+    if (!shown.length) $('[data-filter-named]', empty).innerHTML = `<span>当前条件：</span>${conditions.join(' · ')}`;
+  });
+  showShots(t);
   resultFiller?.show($$('.result', root).filter((el) => !el.hidden));
   prioritizeResultLead();
   resultPreviews?.refresh();
@@ -2297,7 +2411,7 @@ function syncPicks(t) {
 function openCompareLightbox(t, resultId) {
   const items = (condId) => {
     const cond = t.conditions.find((c) => c.id === condId);
-    return t.results.filter((r) => r.captures[condId]).map((r) => ({
+    return matchingWorks(t).filter((r) => r.captures[condId]).map((r) => ({
       id: r.id, src: versionedMedia(r.captures[condId]), title: label(r), sub: ownTitle(r), note: cond.label, href: viewHref(t, r.id),
     }));
   };
@@ -2311,8 +2425,8 @@ function openCompareLightbox(t, resultId) {
     $$('[data-cond]').forEach((el) => el.setAttribute('aria-pressed', String(el.dataset.cond === taskState.cond)));
     const note = $('#cond-note');
     if (note) note.textContent = withShots[i].note ?? '';
-    const grid = $('#shot-grid');
-    if (grid) { grid.innerHTML = shotGrid(t); settleImages(); }
+    showShots(t);
+    settleImages();
     const next = items(taskState.cond);
     return { items: next, index: Math.max(0, next.findIndex((x) => x.id === item.id)) };
   }, { returnFocus: (item) => $(`#shot-grid [data-shot="${CSS.escape(item.id)}"]`, root) });
@@ -3109,7 +3223,7 @@ let back = null;
 // on arrival the card is still rising into place.
 const topOf = (el) => { let top = -scrollY; for (; el; el = el.offsetParent) top += el.offsetTop; return top; };
 function placeNow() {
-  const card = scrollY ? $$('.task-card[data-task-card], .result[data-id]', root).find((el) => el.offsetHeight && topOf(el) + el.offsetHeight > 80) : null;
+  const card = scrollY ? $$('.task-card[data-task-card], .result[data-id], .shot[data-shot-of]', root).find((el) => el.offsetHeight && topOf(el) + el.offsetHeight > 80) : null;
   return { scroll: scrollY, card: card && focusKey(card), top: card && topOf(card) };
 }
 function land({ scroll, card, top }) {
@@ -3153,7 +3267,7 @@ function holdFocus() {
 }
 // The link last followed, which is where focus returns when the reader comes back.
 let followed = null;
-document.addEventListener('click', (event) => { followed = event.target.closest('a[href]'); }, true);
+document.addEventListener('click', (event) => { followed = event.target.closest('a[href]'); address.flush(); }, true);
 // Returns the place to restore (the page's own when the reader went back to it) and whether this is
 // such a return.
 function retrace(from) {
@@ -3176,6 +3290,25 @@ function retrace(from) {
   entry.hash = location.hash;
   resolveBack(entry, here);
   return { place: returning ? entry.place : null, focus: returning ? entry.focus : null, returning };
+}
+// A press that leads to another place of the same page (a category, the model index) is a step in the
+// history like a link, and the page then changes in place.
+function pushPlace(hash) {
+  const from = location.href;
+  history.pushState(null, '', hash);
+  retrace(from);
+}
+// After such a press further down the list, the results start just below the top bar.
+function resultsInView(heading) {
+  const top = topOf(heading) + scrollY - parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--topbar')) - 12;
+  if (scrollY <= top) return;
+  scrollTo(0, top);
+  page?.fill?.();
+}
+// For a control that hides once it is used.
+function focusHeading(heading) {
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
 }
 function resolveBack(entry, here) {
   entry.key = here.key;
@@ -3325,6 +3458,7 @@ const delay = (ms) => new Promise((done) => setTimeout(done, ms));
 // first route of a visit passes ''.
 async function route({ keepScroll = false, from = null } = {}) {
   const version = ++routeVersion;
+  if (from === null) address.flush();
   const visit = keepScroll || from === null ? null : retrace(from);
   // Direct links enter before the catalog identifies their question. Reuse the
   // visit when a redraw can finally resolve its parent.
@@ -3453,7 +3587,7 @@ async function show(version, visit, place) {
     if (!taskId) page = renderLanding(root, context());
     else if (!['ready', 'static'].includes(catalogState()) && !['terms', 'privacy'].includes(taskId)) page = platformPage ? platformOffline(platformPage) : catalogPending();
     else if (taskId === 'questions' && a === 'models' && vs) page = modelPage(vs) ?? null;
-    else if (taskId === 'questions') page = renderLibrary(parts.slice(1), Boolean(visit && !visit.returning));
+    else if (taskId === 'questions') page = renderLibrary(parts.slice(1));
     else if (taskId === 'terms' || taskId === 'privacy') page = renderLegal(root, context(), taskId);
     else if (platformPage) {
       if ((platformPage !== 'team' && !platform.available) || (!['leaderboard', 'changelog', 'team'].includes(platformPage) && !platform.sessionReady) || (platformPage === 'arena' && !platform.activityReady)) page = platformOffline(platformPage);
@@ -3555,6 +3689,15 @@ async function show(version, visit, place) {
     setHidden(false);
   });
 })();
+
+// Two screens down a long list, a button leads back to its start.
+{
+  const button = Object.assign(document.createElement('button'), { type: 'button', className: 'to-top', title: '回到顶部', innerHTML: icon('next') });
+  button.setAttribute('aria-label', '回到顶部');
+  button.onclick = () => { scrollTo(0, 0); focusHeading($('h1', root)); };
+  document.body.append(button);
+  addEventListener('scroll', () => button.classList.toggle('is-on', scrollY > 2 * innerHeight && Boolean($('.home-layout, .task-layout, .model-layout', root))), { passive: true });
+}
 
 // Signing in or out, a review or an upload: merge the new state and redraw what shows it.
 // What a page draws differently for this reader: staff see their tools on every card.

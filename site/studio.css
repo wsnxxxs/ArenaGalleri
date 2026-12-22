@@ -661,6 +661,9 @@ html[lang="en"] .page-title-zh { font: 300 .5em/1.3 var(--sans); letter-spacing:
 .collection-toolbar > span { color: var(--muted); font-size: 12px; }
 .toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; }
 .model-answer-filter { white-space: nowrap; }
+.clear-filters { padding: 0; font-size: 12px; text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 4px; }
+.filter-toggle { display: none; }
+.more-filters { display: contents; }
 .model-answer-filter[aria-pressed="true"] { color: var(--ink); border-color: var(--ink-2); background: var(--surface-2); }
 .task-layout .toolbar-actions { justify-content: flex-end; }
 .result-sort { font-size: 0; gap: 0; }
@@ -1431,7 +1434,10 @@ fieldset.field > legend { padding: 0; margin-bottom: 6px; }
   .question-meta .question-date, .task-new .question-meta > span:first-child { display: none; }
   .submit-aside { grid-template-columns: 1fr; }
   .workspace .footer-in { align-items: flex-start; }
-  .workspace .shot-grid:not(.phones) { grid-template-columns: 1fr; }
+  .workspace .shot-grid { gap: 16px 12px; }
+  .shot figcaption { grid-template-columns: minmax(0, 1fr); }
+  .shot figcaption > :is(b, span) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .shot figcaption a { grid-area: auto; }
 }
 @media (hover: none) { .play { opacity: 1; transform: translate(-50%, 0); } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
@@ -1452,6 +1458,14 @@ fieldset.field > legend { padding: 0; margin-bottom: 6px; }
 }
 @media (max-width: 1440px) {
   .task-layout .toolbar-actions { justify-content: flex-start; }
+}
+/* Where the whole toolbar fits one row it stays under the top bar, so a long list can be narrowed from
+   anywhere; html's scroll-padding-top keeps what the keyboard reaches below it. */
+@media (min-width: 1200px) {
+  [data-home-panel] > .collection-toolbar { position: sticky; top: var(--topbar-live); z-index: 5; margin: 7px -10px 4px; padding: 10px; background: var(--bg); box-shadow: 0 -12px 0 var(--bg); transition: top .34s cubic-bezier(.22, 1, .36, 1); }
+}
+@media (min-width: 1280px) {
+  html:not([lang="en"]) #results > .collection-toolbar { position: sticky; top: var(--topbar-live); z-index: 5; margin: 7px -10px 4px; padding: 10px; background: var(--bg); box-shadow: 0 -12px 0 var(--bg); transition: top .34s cubic-bezier(.22, 1, .36, 1); }
 }
 @media (max-width: 1200px) {
   .result-grid:not(.is-filtering) .result.is-lead { grid-row: auto; }
@@ -1485,6 +1499,17 @@ fieldset.field > legend { padding: 0; margin-bottom: 6px; }
   .task-layout .toolbar-actions .result-sort { flex: 1 1 118px; min-width: 0; }
   .task-layout .toolbar-actions .result-sort select { width: 100%; height: 34px; }
   .task-layout .toolbar-actions .seg button { min-height: 28px; }
+  /* Search and 精选/同门 stay in view; vendor, source and order open behind 筛选. */
+  .task-layout #results .toolbar-actions { justify-content: space-between; }
+  .filter-toggle { display: inline-flex; gap: 6px; }
+  .filter-toggle .nav-count { margin: 0; color: var(--accent); }
+  .filter-toggle[aria-expanded="true"] { border-color: var(--ink-2); color: var(--ink); }
+  .more-filters { display: none; flex: 1 1 100%; flex-wrap: wrap; gap: 8px; }
+  .filter-toggle[aria-expanded="true"] + .more-filters { display: flex; }
+  .side-prompt:not(.is-open) .prompt-lead { display: none; }
+  /* 浮窗查看 beside the prompt just above opens the same sheet. */
+  .task-layout .task-act.is-prompt { display: none; }
+  .task-layout .solve-side-wrap { display: inline-flex; margin-right: 8px; }
   .family { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 20px 0 6px; }
   .family-head { flex-direction: row; align-items: center; gap: 8px; }
   .family-head .brand-mark { width: 22px; height: 22px; }

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import { addressParts } from '../site/route-path.js';
 const app=readFileSync(new URL('../site/app.js',import.meta.url),'utf8');
 const source=app.slice(app.indexOf('let taskBoard = null;'),app.indexOf('async function mountTaskBoard()'));
 const taskPageSource=app.slice(app.indexOf('function taskPage(t)'),app.indexOf('function applySort(t)'));
@@ -16,7 +17,7 @@ test('a score deadline shows a retry action and a late body cannot replace the f
 test('same-task redraws retain pending and completed scores, then a real departure cancels', async () => {
   const e = environment(), oldTask = { id: 'one', revision: 'old' }, freshTask = { id: 'one', revision: 'fresh' };
   Object.assign(e.state, { renderTask: () => () => {}, benchmarkTask: () => false, activatePanel() {}, location: { hash: '#/one' }, updateResultPreviews: () => Promise.resolve(),
-    previewVersion: 0, resultPreviews: null, resultFiller: null, activeResultPreviewId: null, usageView: null,
+    previewVersion: 0, resultPreviews: null, resultFiller: null, shotFiller: null, usageAddress: /\/cost$/, addressParts, activeResultPreviewId: null, usageView: null,
     document: Object.assign(new EventTarget(), { body: { classList: { remove() {} } } }) });
   const sorted = [];
   e.state.applySort = (task) => sorted.push(task);

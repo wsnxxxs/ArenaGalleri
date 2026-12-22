@@ -7,6 +7,7 @@ import { popularQuestions, recommendQuestions } from '../site/question-recommend
 const app = readFileSync(new URL('../site/app.js', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
 const stateSource = app.slice(app.indexOf('const questionSorts ='), app.indexOf('// ---- home '));
 const rankSource = app.slice(app.indexOf('function rankedTasks('), app.indexOf('// Form and domain ride'));
+const chosenSource = app.match(/^const chosen = .*$/m)[0];
 const tasks = ['a', 'b', 'c', 'd'].map((id, i) => ({ id, title: id, date: `2026-10-0${i + 1}`, results: Array.from({ length: i }, (_, j) => ({ model: `m${j}`, status: 'verified' })) }));
 const ids = rows => Array.from(rows, ({ task }) => task.id);
 function environment(saved, random = [0.8, 0.1, 0.6, 0.3]) {
@@ -15,7 +16,7 @@ function environment(saved, random = [0.8, 0.1, 0.6, 0.3]) {
     Math: Object.assign(Object.create(Math), { random: () => random[index++ % random.length] }),
     byName: (a, b) => a.localeCompare(b), counted: task => task.results,
     popularQuestions, recommendQuestions, registeredOf: work => work.model, modelKey: work => work.model };
-  vm.runInNewContext(`${stateSource}\n${rankSource}\nglobalThis.state = homeState; globalThis.rank = rankedTasks; globalThis.choices = questionSorts;`, context);
+  vm.runInNewContext(`${chosenSource}\n${stateSource}\n${rankSource}\nglobalThis.state = homeState; globalThis.rank = rankedTasks; globalThis.choices = questionSorts;`, context);
   return context;
 }
 

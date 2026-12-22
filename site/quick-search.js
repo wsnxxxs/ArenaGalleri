@@ -53,7 +53,7 @@ export function openSearch({ DATA, exhibitedModels, registeredOf, interactive, t
       const model = place.startsWith('models/') && models.find((item) => `models/${item.model.id}` === place);
       const task = !model && DATA.tasks.find((item) => item.id === place);
       return model ? modelRow(model) : task ? questionRow(task) : null;
-    }).filter((row) => row && row[0] !== location.hash).slice(0, 6);
+    }).filter((row) => row && row[0] !== location.hash.split('?')[0]).slice(0, 6);
   }
   function results(query) {
     if (!query.trim()) return [['最近访问', recents()], ['页面', pages.slice(0, 7).map(pageRow)]];
