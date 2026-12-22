@@ -201,13 +201,14 @@ test('Turnstile follows locale changes and ignores callbacks from replaced or de
     remove(id) { calls.push(['remove', id]); },
   };
   try {
-    setLocale('zh-CN');
+    await setLocale('en'); // Loads the dictionaries, so the switches below happen at once.
+    await setLocale('zh-CN');
     const widget = mountTurnstile(container, 'test-key', (message) => messages.push(message));
     assert.equal(configurations[0].language, 'zh-CN');
     assert.equal(listeners, 1);
     configurations[0].callback('chinese-token');
     configurations[0]['expired-callback']();
-    setLocale('en');
+    await setLocale('en');
     await Promise.resolve();
     assert.equal(configurations[1].language, 'en');
     assert.deepEqual(calls, [['render', 'widget-1'], ['remove', 'widget-1'], ['render', 'widget-2']]);
@@ -221,7 +222,7 @@ test('Turnstile follows locale changes and ignores callbacks from replaced or de
 
     configurations[1].callback('english-token');
     assert.equal(widget.token, 'english-token');
-    setLocale('zh-CN');
+    await setLocale('zh-CN');
     assert.equal(configurations[2].language, 'zh-CN');
     assert.equal(widget.token, '');
     assert.equal(container.formValue, 'keep this input');
@@ -232,7 +233,7 @@ test('Turnstile follows locale changes and ignores callbacks from replaced or de
     configurations[2].callback('destroyed-token');
     configurations[2]['expired-callback']();
     assert.equal(configurations[2]['error-callback'](), true);
-    setLocale('en');
+    await setLocale('en');
     await Promise.resolve();
     assert.equal(widget.token, '');
     assert.equal(messages.length, destroyedMessageCount);
@@ -240,7 +241,7 @@ test('Turnstile follows locale changes and ignores callbacks from replaced or de
     assert.equal(configurations.length, 3);
     assert.deepEqual(calls.at(-1), ['remove', 'widget-3']);
   } finally {
-    setLocale(originalLocale);
+    await setLocale(originalLocale);
     if (originalWindow === undefined) delete globalThis.window;
     else globalThis.window = originalWindow;
     if (originalTurnstile === undefined) delete globalThis.turnstile;

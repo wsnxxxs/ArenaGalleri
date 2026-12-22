@@ -47,18 +47,21 @@ export function cacheBustSite(dist, site) {
   for (const [path, target] of versioned) imports[`./${path}`] = target;
   // The entry's static import graph is listed right after the map, so the browser fetches every
   // module at once instead of one level of imports per round trip. import() stays lazy.
-  const graph = new Set();
-  const walk = (path) => {
-    if (graph.has(path) || !versioned.has(path)) return;
+  const walk = (path, graph) => {
+    if (graph.has(path) || !versioned.has(path)) return graph;
     graph.add(path);
     const code = readFileSync(join(dist, path), 'utf8');
     for (const [, specifier] of code.matchAll(/(?:^|[\n;])\s*(?:import|export)\s*(?:[\w$*{}\s,]+?from\s*)?['"]([^'"]+)['"]/g)) {
-      walk(new URL(bare[specifier] ?? specifier, `https://site/${path}`).pathname.slice(1));
+      walk(new URL(bare[specifier] ?? specifier, `https://site/${path}`).pathname.slice(1), graph);
     }
+    return graph;
   };
-  walk(html.match(/<script\b[^>]*\btype="module"[^>]*\bsrc="(?:\.\/)?([^"?]+)"/)?.[1] ?? '');
-  const preloads = [...graph].map((path) => `\n  <link rel="modulepreload" href="${versioned.get(path)}">`).join('');
-  html = html.replace(importmaps[0][0], `<script type="importmap">${JSON.stringify({ imports })}</script>${preloads}`);
+  const preload = (path) => `<link rel="modulepreload" href="${versioned.get(path)}">`;
+  const graph = walk(html.match(/<script\b[^>]*\btype="module"[^>]*\bsrc="(?:\.\/)?([^"?]+)"/)?.[1] ?? '', new Set());
+  // The dictionaries are lazy; only a reader whose page opens in English fetches them at the start.
+  const english = [...walk('i18n-en.js', new Set())].filter((path) => !graph.has(path)).map(preload).join('');
+  html = html.replace(importmaps[0][0], () => `<script type="importmap">${JSON.stringify({ imports })}</script>${[...graph].map((path) => `\n  ${preload(path)}`).join('')}${english
+    && `\n  <script>if (document.documentElement.lang === 'en') document.head.insertAdjacentHTML('beforeend', '${english}');</script>`}`);
   const appendVersion = (url) => {
     const path = url.replace(/^\.\//, '');
     if (!paths.some(([asset]) => asset === path)) return url;

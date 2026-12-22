@@ -447,8 +447,8 @@ test('publish.js emits templates: ["pdf"] for 静态网页 + PDF and submit.js r
   assert.match(submitSource, /请在下面翻阅一遍，确认 PDF 每一页都解析正常/);
 });
 
-test('i18n translates new backend, curated and PDF interface copy to English', () => {
-  setLocale('en');
+test('i18n translates new backend, curated and PDF interface copy to English', async () => {
+  await setLocale('en');
   try {
     for (const [zh, expected] of [
       ['后端', 'Backend'],
@@ -471,6 +471,6 @@ test('i18n translates new backend, curated and PDF interface copy to English', (
       assert.equal(translateText(zh), expected, zh);
     }
   } finally {
-    setLocale('zh-CN');
+    await setLocale('zh-CN');
   }
 });

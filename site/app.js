@@ -41,7 +41,7 @@ import { routeParts } from './route-path.js';
 import { createDeferredMedia } from './deferred-media.js';
 import { cascade, flip, scene, settleIn, slideIn, zoomFrom } from './motion.js';
 
-initI18n();
+await initI18n();
 const deferredMedia = createDeferredMedia();
 const root = $('#app');
 let DATA;
