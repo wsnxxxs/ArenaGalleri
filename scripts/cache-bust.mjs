@@ -52,7 +52,7 @@ export function cacheBustSite(dist, site) {
     if (graph.has(path) || !versioned.has(path)) return;
     graph.add(path);
     const code = readFileSync(join(dist, path), 'utf8');
-    for (const [, specifier] of code.matchAll(/(?:^|[\n;])\s*(?:import|export)\s*(?:[\w$*{}\s,]+\sfrom\s*)?['"]([^'"]+)['"]/g)) {
+    for (const [, specifier] of code.matchAll(/(?:^|[\n;])\s*(?:import|export)\s*(?:[\w$*{}\s,]+?from\s*)?['"]([^'"]+)['"]/g)) {
       walk(new URL(bare[specifier] ?? specifier, `https://site/${path}`).pathname.slice(1));
     }
   };

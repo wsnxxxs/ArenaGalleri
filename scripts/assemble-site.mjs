@@ -6,6 +6,7 @@ import { checkDatapack } from './datapack.mjs';
 import { readSource } from './datapack-client.mjs';
 import { readPosterManifest, createPosterFingerprint, posterIsCurrent } from './poster-fingerprint.mjs';
 import { cacheBustSite } from './cache-bust.mjs';
+import { minifySite } from './minify-site.mjs';
 import { normalizeMediaCdnBase } from '../site/media-cdn.js';
 import { publicCatalog, publishablePackageFile } from './public-catalog.mjs';
 
@@ -44,7 +45,7 @@ function* walk(dir) {
   }
 }
 
-function assemble(dist) {
+async function assemble(dist) {
   cpSync(DATAPACK, dist, { recursive: true, filter(path) {
     const rel = relative(DATAPACK, path);
     if (!publishablePackageFile(rel)) return false;
@@ -115,7 +116,8 @@ function assemble(dist) {
     writeFileSync(join(dist, 'runtime-config.js'), `globalThis.SAME_PROMPT_CONFIG = ${JSON.stringify(runtime)};\n`);
   }
 
-  return { assetVersion: cacheBustSite(dist, SITE), overlaid };
+  const minified = await minifySite(dist, SITE);
+  return { assetVersion: cacheBustSite(dist, SITE), overlaid, minified };
 }
 
 // A rejected overlay or runtime setting must leave the last complete build usable.
@@ -124,7 +126,7 @@ mkdirSync(cache, { recursive: true });
 const stage = mkdtempSync(join(cache, 'assemble-'));
 const next = join(stage, 'next'), previous = join(stage, 'previous');
 try {
-  const { assetVersion, overlaid } = assemble(next);
+  const { assetVersion, overlaid, minified } = await assemble(next);
   if (existsSync(DIST)) renameSync(DIST, previous);
   try {
     renameSync(next, DIST);
@@ -134,6 +136,7 @@ try {
   }
   rmSync(previous, { recursive: true, force: true });
   console.log(`Assembled dist/: ${works} result(s) + ${overlaid} site file(s), no collisions. Assets: ${assetVersion}`);
+  console.log(`Minified ${minified.files} site file(s): ${Math.round(minified.before / 1024)} KB -> ${Math.round(minified.after / 1024)} KB`);
 } finally {
   // If a filesystem error prevented rollback, retain the previous directory for recovery.
   if (!existsSync(previous)) rmSync(stage, { recursive: true, force: true });
