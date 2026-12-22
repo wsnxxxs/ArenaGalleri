@@ -1,8 +1,8 @@
 // Reference images given to every model with a question: the sheet shown with the prompt, its
 // viewer and zip download, and the editor used when publishing or editing a question.
 import { $, esc, formatBytes, icon, pad, versionedMedia } from './ui.js';
-import { createUploadRequest, mediaCredentials } from './platform-api.js';
-import { platform, toast } from './platform.js';
+import { createUploadRequest, mediaCredentials, mediaUrl } from './platform-api.js';
+import { platform, requireUser, toast } from './platform.js';
 import { REFERENCE_TYPES, referenceAdvice, referenceName, referenceNote, referenceStem, zipStore } from './reference-files.js';
 
 // Object URLs of local previews must not get a version query.
@@ -109,12 +109,14 @@ const ADVICE = {
 
 // Each image uploads on its own as soon as it is picked; the question then names them by ID.
 // refs: a question's saved images; prompt() reads the prompt being written; insert(text) adds
-// the reference section to it.
-export function referenceEditor({ refs = [], credit = '', prompt = () => '', insert = null } = {}) {
+// the reference section to it. draft: an unfinished form's snapshot(), shown instead of refs; onChange()
+// follows every edit, so the form can keep a new one.
+export function referenceEditor({ refs = [], credit = '', prompt = () => '', insert = null, draft = null, onChange = () => {} } = {}) {
   let seq = 0, host = null;
-  const items = refs.map((ref) => ({ key: ++seq, id: ref.id, stem: referenceStem(ref.name), ext: ref.name.split('.').pop(),
-    caption: ref.caption ?? '', preview: media(ref.thumb ?? ref.src), status: 'done', saved: true }));
-  const state = { credit };
+  const items = draft ? draft.items.map((item) => ({ ...item, key: ++seq, preview: item.src, status: 'done' }))
+    : refs.map((ref) => ({ key: ++seq, id: ref.id, stem: referenceStem(ref.name), ext: ref.name.split('.').pop(),
+      caption: ref.caption ?? '', src: media(ref.thumb ?? ref.src), preview: media(ref.thumb ?? ref.src), status: 'done' }));
+  const state = { credit: draft?.credit ?? credit };
   const limit = () => Number(platform.site.limits.referenceCount);
   const maxBytes = () => Number(platform.site.limits.referenceBytes) || 5 * 1024 * 1024;
   const value = () => items.map((item, i) => ({ id: item.id, name: referenceName(i, item.stem, item.ext), caption: item.caption.trim() }));
@@ -123,17 +125,17 @@ export function referenceEditor({ refs = [], credit = '', prompt = () => '', ins
     <div class="ref-card-media"><img src="${esc(item.preview)}" alt=""><span class="ref-badge">${pad(i + 1)}</span>
       <div class="ref-card-tools"><button type="button" data-ref-act="left" aria-label="前移"${i === 0 ? ' disabled' : ''}>${icon('prev')}</button><button type="button" data-ref-act="right" aria-label="后移"${i === items.length - 1 ? ' disabled' : ''}>${icon('next')}</button><button type="button" data-ref-act="remove" aria-label="移除">${icon('trash')}</button></div>
       ${item.status === 'uploading' ? `<div class="ref-progress" style="--p:${Math.round((item.progress ?? 0) * 100)}%"><span>上传中 ${Math.round((item.progress ?? 0) * 100)}%</span><i></i></div>` : ''}
-      ${item.status === 'failed' ? `<div class="ref-failed"><span>${icon('alert')}${esc(item.error)}</span><button class="link" type="button" data-ref-act="retry">重试</button></div>` : ''}</div>
+      ${item.status === 'failed' ? `<div class="ref-failed"><span>${icon('alert')}${esc(item.error)}</span>${item.file ? '<button class="link" type="button" data-ref-act="retry">重试</button>' : ''}</div>` : ''}</div>
     <div class="ref-card-fields">
-      <label class="ref-name"><span>${pad(i + 1)}-</span><input data-ref-stem value="${esc(item.stem)}" maxlength="40" spellcheck="false" aria-label="第 ${i + 1} 张的文件名"><span>.${esc(item.ext)}</span></label>
-      <input class="input" data-ref-caption value="${esc(item.caption)}" maxlength="40" placeholder="说明，如 前侧 3/4" aria-label="第 ${i + 1} 张的说明">
+      <label class="ref-name"><span>${pad(i + 1)}-</span><input data-ref-stem value="${esc(item.stem)}" maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" aria-label="第 ${i + 1} 张的文件名"><span>.${esc(item.ext)}</span></label>
+      <input class="input" data-ref-caption value="${esc(item.caption)}" maxlength="40" autocomplete="off" enterkeyhint="done" placeholder="说明，如 前侧 3/4" aria-label="第 ${i + 1} 张的说明">
     </div></div>`;
   function html() {
     const full = items.length >= limit();
     return `<div class="field ref-editor" data-ref-editor>
       <span class="field-label">参考图<small>选填 · ${items.length} / ${limit()}</small></span>
       <div class="ref-editor-grid">${items.map(card).join('')}
-        <button type="button" class="ref-add" data-ref-act="pick"${full ? ' disabled' : ''}>${icon('plus')}<b>${full ? '已达上限' : '添加参考图'}</b><span>${full ? `最多 ${limit()} 张` : `拖入或点击选择<br>PNG / JPEG / WebP<br>每张 ≤ ${formatBytes(maxBytes())}`}</span></button></div>
+        <button type="button" class="ref-add" data-ref-act="pick"${full ? ' disabled' : ''}>${icon('plus')}<b>${full ? '已达上限' : '添加参考图'}</b><span>${full ? `最多 ${limit()} 张` : `<span class="drop-idle">拖入或点击选择</span><span class="drop-touch">点击选择</span><br>PNG / JPEG / WebP<br>每张 ≤ ${formatBytes(maxBytes())}`}</span></button></div>
       <input type="file" accept="${Object.keys(REFERENCE_TYPES).join(',')}" multiple hidden data-ref-input>
       ${items.length ? `<div class="ref-editor-foot"><p class="fine">模型按顺序收到这些图片，作为附件或放进工作区均可。文件名用于下载与题面引用。</p>${insert ? `<button class="btn sm" type="button" data-ref-act="insert">${icon('plus')}插入参考图说明</button>` : ''}</div>` : ''}
       <div data-ref-advice></div>
@@ -141,10 +143,21 @@ export function referenceEditor({ refs = [], credit = '', prompt = () => '', ins
       <p class="fine">上传即表示你有权公开这些图片；它们和题目一起人工审核，通过后对所有人可见。</p>` : ''}
     </div>`;
   }
+  // An upload that ends redraws the cards while the author may be typing in one: the caret (or the button
+  // just pressed) comes back to where it was.
   function draw() {
     if (!host) return;
+    const at = host.contains(document.activeElement) ? document.activeElement : null;
+    const mark = at && [...at.attributes].find(({ name }) => /^data-ref-(stem|caption|credit|act)$/.test(name));
+    const card = at?.closest('[data-ref-card]')?.dataset.refCard;
+    const caret = at?.matches('input') ? [at.selectionStart, at.selectionEnd] : null;
     host.innerHTML = html();
     advise();
+    onChange();
+    if (!mark) return;
+    const same = $(`${card ? `[data-ref-card="${card}"] ` : ''}[${mark.name}="${mark.value}"]:not(:disabled)`, host);
+    (same ?? $('.ref-add', host)).focus({ preventScroll: true });
+    if (caret && same) same.setSelectionRange(...caret);
   }
   function advise() {
     const box = host && $('[data-ref-advice]', host);
@@ -171,14 +184,16 @@ export function referenceEditor({ refs = [], credit = '', prompt = () => '', ins
       let data = {};
       try { data = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
       item.xhr = null;
-      if (xhr.status === 200 && data.reference?.id) Object.assign(item, { id: data.reference.id, status: 'done' });
+      if (xhr.status === 200 && data.reference?.id) Object.assign(item, { id: data.reference.id, src: mediaUrl(data.reference.src), status: 'done' });
+      else if (xhr.status === 401) Object.assign(item, { status: 'failed', error: '请先登录' });
       else Object.assign(item, { status: 'failed', error: data.error ?? `上传失败（${xhr.status}）` });
       draw();
     };
     xhr.onerror = () => { item.xhr = null; Object.assign(item, { status: 'failed', error: '网络连接失败' }); draw(); };
     xhr.send(item.file);
   }
-  function add(files) {
+  async function add(files) {
+    if (!files.length || !(await requireUser('登录后上传参考图，已填写的内容会保留')) || !host) return;
     for (const file of files) {
       if (items.length >= limit()) { toast(`最多 ${limit()} 张参考图`); break; }
       const ext = REFERENCE_TYPES[file.type];
@@ -214,10 +229,18 @@ export function referenceEditor({ refs = [], credit = '', prompt = () => '', ins
     if (e.target.matches('[data-ref-stem]')) item.stem = e.target.value;
     else if (e.target.matches('[data-ref-caption]')) item.caption = e.target.value;
     else if (e.target.matches('[data-ref-credit]')) state.credit = e.target.value;
+    onChange();
+  };
+  // A restored image whose upload has expired (24 hours) can no longer be shown or submitted.
+  const onImageError = (e) => {
+    const item = items.find((x) => x.key === Number(e.target.closest?.('[data-ref-card]')?.dataset.refCard));
+    if (!item || item.file || item.status !== 'done' || !draft) return;
+    Object.assign(item, { status: 'failed', error: '图片已过期，请重新添加' });
+    draw();
   };
   // A name settles to the form the file will carry.
-  const onChange = (e) => {
-    if (e.target.matches('[data-ref-input]')) { add([...e.target.files]); return; }
+  const onSettle = (e) => {
+    if (e.target.matches('[data-ref-input]')) { void add([...e.target.files]); return; }
     if (e.target.matches('[data-ref-stem]')) e.target.value = referenceStem(e.target.value);
     const item = items.find((x) => x.key === Number(e.target.closest('[data-ref-card]')?.dataset.refCard));
     if (item && e.target.matches('[data-ref-stem]')) item.stem = e.target.value;
@@ -227,9 +250,9 @@ export function referenceEditor({ refs = [], credit = '', prompt = () => '', ins
     if (!files(e)) return;
     e.preventDefault();
     $('.ref-add', host)?.classList.toggle('is-over', e.type === 'dragover');
-    if (e.type === 'drop') add([...e.dataTransfer.files]);
+    if (e.type === 'drop') void add([...e.dataTransfer.files]);
   };
-  const events = { click: onClick, input: onInput, change: onChange, dragover: onDrag, dragleave: onDrag, drop: onDrag };
+  const events = { click: onClick, input: onInput, change: onSettle, dragover: onDrag, dragleave: onDrag, drop: onDrag };
   return {
     html,
     // container: an element the editor draws into; drawn again when the form is.
@@ -237,14 +260,20 @@ export function referenceEditor({ refs = [], credit = '', prompt = () => '', ins
       if (host) Object.entries(events).forEach(([type, fn]) => host.removeEventListener(type, fn));
       host = container;
       Object.entries(events).forEach(([type, fn]) => host.addEventListener(type, fn));
+      host.addEventListener('error', onImageError, true);
       draw();
     },
+    add,
     advise,
     value,
+    // The uploaded images as a form's draft keeps them; ones still on their way are not in it.
+    snapshot: () => ({ credit: state.credit, items: items.filter((item) => item.status === 'done')
+      .map(({ id, stem, ext, caption, src }) => ({ id, stem, ext, caption, src })) }),
     credit: () => (items.length ? state.credit.trim() : ''),
     // Whether the saved images or their names changed.
     changed: () => JSON.stringify(value()) !== JSON.stringify(refs.map((ref) => ({ id: ref.id, name: ref.name, caption: ref.caption ?? '' })))
       || (items.length ? state.credit.trim() : '') !== (refs.length ? credit : ''),
+    uploading: () => items.some((item) => item.status === 'uploading'),
     // A message when the images are not ready to submit.
     blocker: () => (items.some((item) => item.status === 'uploading') ? '参考图还在上传，请稍候'
       : items.some((item) => item.status === 'failed') ? '有参考图上传失败，请重试或移除' : ''),

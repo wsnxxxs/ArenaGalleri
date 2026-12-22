@@ -10,18 +10,20 @@ test('a submission cannot draw the previous account after its catalog refresh se
   const finish = source.indexOf('  // A draft survives', begin);
   const refresh = deferred(), started = deferred();
   let owner = 1, writes = 0;
+  const form = { attest: { checked: true }, elements: {}, isConnected: true };
   const draws = [], button = {}, label = { textContent: 'Submit' }, error = {};
   const context = { active: true, accountVersion: () => owner, state: { draft: { id: 'draft' } }, task: {}, options: {},
-    readWorkFields: () => ({ body: { modelName: 'Fixture' } }), trialSummary: () => ({}), clearTimeout() {},
+    checkWorkFields: () => ({ body: { modelName: 'Fixture' }, problems: [] }), showProblems: () => '', requireUser: async () => true,
+    draft: { clear() {} }, keepInTab() {}, REUSED: [], trialSummary: () => ({}), clearTimeout() {},
     api: async () => { writes++; return { work: { task: 'task', id: 'work', moderation: { status: 'pending' } } }; },
     refreshPlatform: () => { started.resolve(); return refresh.promise; }, toast() {},
     $: (selector) => selector === '[type="submit"]' ? button : selector === '[data-submit-label]' ? label : error,
     draw: () => draws.push('draw'), follow: () => draws.push('follow'), scrollTo() {},
     usageEntry: null, saveUsage: async () => {} };
   vm.runInNewContext(`${source.slice(begin, finish)}\nglobalThis.send = submit;`, context);
-  const sending = context.send({ attest: { checked: true } });
+  const sending = context.send(form);
   await started.promise;
-  await context.send({ attest: { checked: true } });
+  await context.send(form);
   assert.equal(writes, 1, 'a repeated submit while the first write is finishing cannot reuse the draft');
   owner = 2;
   refresh.resolve();
