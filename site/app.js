@@ -1234,7 +1234,7 @@ function renderLibrary(scopes = [], fresh = true) {
   };
   // Cards that stay move to their new places and new matches fade in (motion.js).
   const announce = () => say(homeState.view === 'tasks' ? $('[data-home-count]').textContent : $('[data-model-count]').textContent, 700);
-  const reflow = () => { flip(root, filter, '.task-card, .dir-row'); };
+  const reflow = () => flip(root, filter, '.task-card, .dir-row');
   root.oninput = (event) => {
     if (event.target.matches('[data-home-search]')) homeState.query = event.target.value;
     else if (event.target.matches('[data-model-search]')) homeState.modelQuery = event.target.value;
@@ -1779,7 +1779,7 @@ function taskActions(t) {
       : (pool?.entries ?? 0) >= 2 ? act('judge', `#/arena/${esc(t.id)}`, AB, '参与盲评', `可盲评 ${pool.works} 件`) : act('judge', '', AB, '参与盲评', '作品不足', '至少需要两个模型配置的作品进入盲评池')}
     ${t.acceptsUploads ? act('upload', `#/submit/${esc(t.id)}`, icon('upload'), '上传作品', platform.user && !can('canSubmitWork') ? '需要 Lv1 认证成员' : '交一份你的答案') : act('upload', '', icon('upload'), '暂不接受投稿', t.promptPending ? '提示词原文尚未公开' : '这道题暂时关闭了投稿')}` : ''}`;
 }
-const boardInvite = (t) => ((platform.arena[t.id]?.entries ?? 0) >= 2 ? `<a class="block-hint text-link" href="#/arena/${esc(t.id)}">参与这道题的盲评${icon('right')}</a>` : '');
+const boardInvite = (t) => ((platform.arena[t.id]?.entries ?? 0) >= 2 ? `<a class="text-link" href="#/arena/${esc(t.id)}">参与这道题的盲评${icon('right')}</a>` : '');
 const reactionsNow = () => (platform.activityReady ? platform.reactions : Boolean(platform.activityError));
 // Statistics and account changes land on the page in place: the cards, their pictures and what the
 // reader is doing all stay.
@@ -1889,7 +1889,7 @@ function renderTask(t) {
     </section>` : ''}
 
     ${platform.available && !aiJudged(t) ? `<section id="board" data-panel="board" class="block wrap" hidden>
-      <div class="block-head"><h2>榜单</h2><p>这道题的盲评结果 · 按模型与推理档位分别计分</p><span data-board-invite>${boardInvite(t)}</span></div>
+      <div class="block-head"><h2>榜单</h2><p>这道题的盲评结果 · 按模型与推理档位分别计分</p><span class="block-hint" data-board-invite>${boardInvite(t)}</span></div>
       <div id="board-body"><p class="muted">正在载入榜单…</p></div>
     </section>` : ''}${usageSection(t)}
     ${footer()}</main></div>
