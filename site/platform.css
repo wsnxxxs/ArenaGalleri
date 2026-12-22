@@ -1558,6 +1558,8 @@ dialog.sheet.challenge-sheet { width: min(400px, calc(100% - 32px)); }
 .changelog-kind .badge { margin: 0; }
 .changelog-head { grid-area: head; max-width: 620px; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .changelog-head h3 { margin: 4px 0 0; font: 600 18px/1.5 var(--sans); }
+.changelog-head h3 a { text-decoration: none; }
+.changelog-head h3 a:hover { text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 4px; }
 .changelog-copy { flex: none; min-width: 31px; padding: 0 8px; margin-top: 2px; opacity: 0; transition: opacity 0.15s, background-color 0.2s; }
 .changelog-entry:hover .changelog-copy, .changelog-entry:focus-within .changelog-copy { opacity: 1; }
 .changelog-body { grid-area: body; max-width: 68ch; margin-top: 6px; color: var(--ink-2); font-size: 14.5px; line-height: 1.75; overflow-wrap: anywhere; }
