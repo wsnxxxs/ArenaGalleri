@@ -5,7 +5,7 @@
 // attached result, which is checked again when the prompt or the format changed.
 // #/new/<id> reopens the author's rejected question in the same form to resubmit it.
 // What is typed is kept in this tab (drafts.js) until the question is submitted or cleared.
-import { $, $$, esc, formatDate, icon, pad } from './ui.js';
+import { $, $$, esc, formatDate, icon, pad, reducedMotion } from './ui.js';
 import { setPageTitle } from './i18n.js';
 import { accountVersion, api, can, confirmDialog, moderationBadge, needsEmail, openDialog, platform, refreshPlatform, requireUser, reviewVerdict, toast } from './platform.js';
 import { resolveApiMedia } from './platform-api.js';
@@ -437,7 +437,7 @@ export function mount(root, ctx) {
   // here, or the browser would open it in place of the page.
   function takeImages(files) {
     void refs?.add(files);
-    $('[data-ref-host]', root)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    $('[data-ref-host]', root)?.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' });
   }
   const onDrop = (event) => {
     if (showing !== 'form' || event.defaultPrevented || ![...(event.dataTransfer?.types ?? [])].includes('Files')) return;
