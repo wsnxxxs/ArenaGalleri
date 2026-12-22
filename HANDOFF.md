@@ -2,6 +2,8 @@
 
 - 题库、题目页、排行榜、作品预览、盲评、投稿、账号与管理页全面更新；新增模型页、快速搜索、快捷键、按账号保存的草稿，以及写入地址的筛选。首屏绘制与脚本加载大幅减轻，构建改为压缩产物。正式站未动，等负责人确认。
 - check 151/0、test 260/260；引导构建在 Chromium 桌面与手机宽度逐页无错误。真机、Safari 与读屏软件未验证。部署结果以服务器 `/root/deploy-log.tsv` 为准。[本轮归档](docs/archive/2026-12-22-gallery-2.0-experience-wsnxxxs.md)
+- 已部署到管理员试运行站：`68335f0`，资产 `14650f4c0172fad1cf6249c7`，线上 14 个路由在桌面与手机宽度无错误；登录后的管理员流程没有在线上走。上一版在 `guided-trial.prev`。
+- 产物现在是压缩过的，`live-drift.mjs` 与源码比对会把 JS、CSS 报为不同。核对现场改用部署回执：在站点目录运行 `sha256sum --quiet -c /root/static-deploy-gallery-guided-trial-<SHA>/manifest.sha256`（`data.json` 会随模型登记单独更新）。
 
 ## 2026-12-19 · 正式站区分两个 Helium 型号
 
