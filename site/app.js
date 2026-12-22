@@ -2462,7 +2462,7 @@ const lightbox = (() => {
     if (direction) slideIn(image, direction);
     // The pictures on either side load behind this one, so a step shows them at once.
     for (const near of [index + 1, index - 1]) new Image().src = items.at(near % items.length).src;
-    caption.innerHTML = `<b><span data-i18n-ignore>${esc(it.title)}</span></b>${it.credit !== undefined ? it.credit ? `<span>图片来源：<span data-i18n-ignore>${esc(it.credit)}</span></span>` : '' : `<span>${[it.sub && `<span data-i18n-ignore>${esc(it.sub)}</span>`, it.note && `<span>${esc(it.note)}</span>`].filter(Boolean).join(' · ')}</span>`}${it.href ? `<a class="lb-open" href="${esc(it.href)}">在线预览${icon('next')}</a>` : ''}`;
+    caption.innerHTML = `<b><span data-i18n-ignore>${esc(it.title)}</span></b>${it.credit !== undefined ? it.credit ? `<span>图片来源：<span data-i18n-ignore>${esc(it.credit)}</span></span>` : '' : `<span>${[it.sub && `<span data-i18n-ignore>${esc(it.sub)}</span>`, it.note && `<span>${esc(it.note)}</span>`].filter(Boolean).join(' · ')}</span>`}${it.href ? `<a class="lb-view" href="${esc(it.href)}">在线预览${icon('next')}</a>` : ''}`;
     if (vertical && items.length > 1) caption.insertAdjacentHTML('beforeend', `<span class="lb-hint">${coarse.matches ? '左右滑动换作品，上下滑动换条件' : '←/→ 换作品，↑/↓ 换条件'}</span>`);
     count.textContent = items.length > 1 ? `${label ? `${label} ` : ''}${index + 1} / ${items.length}` : label;
     el.classList.toggle('single', items.length < 2);

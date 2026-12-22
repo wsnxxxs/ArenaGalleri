@@ -3,7 +3,7 @@
 // The server picks every pair and hands out opaque frame addresses; nothing on this page
 // knows which work is which until the vote comes back with the reveal.
 import { $, $$, brandMark, esc, icon, pad, reducedMotion, store, themeButton } from './ui.js';
-import { accountVersion, api, arenaScope, isSenior, isStaff, levelOf, openAuth, openDialog, platform, reactionBar, requireUser, toast } from './platform.js';
+import { accountVersion, api, arenaScope, isSenior, isStaff, levelOf, openAuth, openDialog, platform, reactionBar, requireUser, resumeSession, toast } from './platform.js';
 import { aigcLabel } from './legal.js';
 import { createQuestionSearch, domainsOf, tracksOf, votedTask } from './categories.js';
 import { linkReferences, referenceSheet } from './references.js';
@@ -1417,6 +1417,13 @@ function match(root, ctx, first, scope) {
         update();
         toast('请再多看一会儿再投票');
         return;
+      }
+      if (error.status === 404) {
+        // The session ran out during this pair: after signing in again the same pick is sent once more.
+        const resumed = await resumeSession();
+        if (!owns(current, version)) return;
+        if (resumed) { state.busy = false; return vote(choice); }
+        if (resumed === false) { toast('登录已过期，重新登录后继续，内容已保留。'); return finishVote(); }
       }
       return failedVote(error);
     }

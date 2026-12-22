@@ -64,7 +64,7 @@ export function openAnnouncements(id = latest()?.id) {
   editing = false;
   modal = document.createElement('dialog');
   modalOwner = accountVersion();
-  const dialog = modal;
+  const dialog = modal, opened = document.activeElement?.closest('[data-open-announcements]');
   modal.className = 'announcement-dialog';
   modal.setAttribute('aria-labelledby', 'announcement-dialog-title');
   document.body.append(modal);
@@ -72,6 +72,8 @@ export function openAnnouncements(id = latest()?.id) {
   modal.addEventListener('close', () => {
     if (latest()) store.set(READ_KEY, String(Math.max(readThrough(), latest().id)));
     dialog.remove();
+    // Publishing redraws the button this was opened from.
+    if (opened && document.activeElement === document.body) document.querySelector('[data-open-announcements]')?.focus({ preventScroll: true });
     if (modal === dialog) { modal = null; editing = false; }
   });
   const close = async () => { if (!editing || await leaveEditor()) dialog.close(); };
@@ -109,6 +111,7 @@ export function openAnnouncements(id = latest()?.id) {
       editing = false;
       notify();
       render();
+      modal.querySelector('[aria-current]')?.focus();
       toast(tr('公告已发布', 'Announcement published'));
     } catch (failure) {
       if (!current()) return;
@@ -122,9 +125,9 @@ export function openAnnouncements(id = latest()?.id) {
   if (!entries.length) void refresh();
 }
 
-// News waits while someone is judging, taking the exam, viewing a work, filling in a form or in another dialog.
+// News waits while someone is judging, taking the exam, viewing a work, filling in a form, typing or in another dialog.
 const occupied = () => /^#\/(new|submit|exam)\b/.test(location.hash)
-  || Boolean(document.querySelector('body:is(.is-viewer, .lb-open, .has-prompt-modal), dialog[open], .auth-overlay'));
+  || Boolean(document.querySelector('body:is(.is-viewer, .lb-open, .has-prompt-modal), dialog[open], .auth-overlay, :is(input[type=search], input[type=text], input:not([type]), textarea):focus'));
 function maybeOpen() {
   const entry = latest();
   if (document.hidden || !entry || modal) return;

@@ -547,9 +547,9 @@ html[lang="en"] .lb-img.is-broken + .lb-caption::before { content: "The picture 
 .lb-caption { display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; font-size: 14px; }
 .lb-caption span { color: rgb(255 255 255 / 62%); font-size: 12.5px; }
 .lb-caption b span { color: inherit; font-size: inherit; }
-.lb-open { display: inline-flex; align-items: center; gap: 3px; min-height: 32px; color: #f1f0ec; font-size: 13px; }
-.lb-open:hover { text-decoration: underline; text-underline-offset: 3px; }
-.lb-open .i { width: 14px; height: 14px; }
+.lb-view { display: inline-flex; align-items: center; gap: 3px; min-height: 32px; color: #f1f0ec; font-size: 13px; }
+.lb-view:hover { text-decoration: underline; text-underline-offset: 3px; }
+.lb-view .i { width: 14px; height: 14px; }
 .lb-btn { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: rgb(255 255 255 / 8%); color: #f1f0ec; transition: background-color 0.2s; }
 .lb-btn:hover { background: rgb(255 255 255 / 18%); }
 .lb-btn .i { width: 20px; height: 20px; }

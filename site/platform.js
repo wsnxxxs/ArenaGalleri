@@ -420,6 +420,14 @@ const signInAgain = () => (signingIn ??= (async () => {
   waiting.forEach((sheet) => sheet.resume());
   return user?.id === id;
 })().finally(() => { signingIn = null; }));
+// For answers that do not say so themselves (a guest's vote on a member's pair is a 404): null while the
+// session still holds, otherwise whether the same person has signed in again.
+export async function resumeSession() {
+  if (!platform.user) return null;
+  const response = await requestSession().catch(() => null);
+  const data = response?.ok ? await response.json().catch(() => null) : null;
+  return data?.user === null ? signInAgain() : null;
+}
 
 // The last answer to each read a page makes on arrival, per account: going back to the page draws
 // it at once, and the page refreshes it behind the scenes.
@@ -1197,7 +1205,7 @@ export function reactionBar(key, { locked = false } = {}) {
   const pills = emojis.filter((emoji) => counts[emoji]).map((emoji) => {
     const own = mine.has(emoji);
     const name = stickerName(emoji);
-    return `<button class="react" type="button" data-react="${emoji}" data-key="${esc(key)}" aria-pressed="${own}" aria-label="${name} ${counts[emoji]}" ${locked ? 'disabled' : ''} title="${locked ? '存疑作品不能再互动' : own ? `撤回「${name}」` : `也贴一个「${name}」`}">${sticker(emoji)}<span class="n">${counts[emoji]}</span></button>`;
+    return `<button class="react" type="button" data-react="${emoji}" data-key="${esc(key)}" aria-pressed="${own}" aria-label="「${name}」${counts[emoji]} 次" ${locked ? 'disabled' : ''} title="${locked ? '存疑作品不能再互动' : own ? `撤回「${name}」` : `也贴一个「${name}」`}">${sticker(emoji)}<span class="n">${counts[emoji]}</span></button>`;
   }).join('');
   if (locked && !pills) return '';
   return `<div class="reactions" data-reactions="${esc(key)}" data-locked="${locked ? 1 : 0}">${pills}${locked ? '' : `<button class="react-add" type="button" data-react-add aria-expanded="false" data-key="${esc(key)}" aria-label="贴表情" title="贴表情">${icon('smile')}</button>`}</div>`;

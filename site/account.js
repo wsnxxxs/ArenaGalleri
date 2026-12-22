@@ -763,7 +763,7 @@ function resubmission(q) {
     .map(([op, line]) => `<div class="is-${DIFF_LINES[op][0]}"><span class="line-op">${DIFF_LINES[op][1]}</span><span>${esc(line)}</span></div>`).join('')}</div>` : '';
   const decided = [before.reviewer ? `<span data-i18n-ignore>${esc(before.reviewer)}</span>` : '', before.at ? `${dateHtml(before.at)} <span>拒绝</span>` : ''].filter(Boolean).join(' · ');
   return `${before.reason ? `<div class="question-history"><p class="question-history-head">${icon('alert')}上次意见${decided ? `<span>· ${decided}</span>` : ''}</p><p data-i18n-ignore>${esc(before.reason)}</p></div>` : ''}
-    <div class="question-history"><p class="question-history-head">本次改动<span>· ${fields.length ? fields.map(([, label]) => label).join('、') : '参考图、提交格式或示例结果'}</span></p>${changes ? `<ul class="question-changes">${changes}</ul>` : ''}${prompt}</div>`;
+    <div class="question-history"><p class="question-history-head">本次改动<span>· ${fields.length ? `<span class="names">${fields.map(([, label]) => `<span>${label}</span>`).join('')}</span>` : '<span>参考图、提交格式或示例结果</span>'}</span></p>${changes ? `<ul class="question-changes">${changes}</ul>` : ''}${prompt}</div>`;
 }
 
 // picked: as in workRow; only questions waiting for a decision can be batched.

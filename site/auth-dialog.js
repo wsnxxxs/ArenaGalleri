@@ -42,8 +42,17 @@ export function openAuthDialog({ title, body, className = '', onClose }) {
     overlay.remove();
     background.forEach(({ el, inert }) => { el.inert = inert; });
     panel.dispatchEvent(new Event('close'));
-    // Signing in redraws the page: without its opener the focus goes to the account control.
-    ((returnFocus?.isConnected && returnFocus !== document.body ? returnFocus : null) ?? $('[data-account] :is(a, button)'))?.focus({ preventScroll: true });
+    // Signing in redraws the page, now or once the account is read: without its opener the focus goes to
+    // the account control.
+    let held = returnFocus?.isConnected && returnFocus !== document.body ? returnFocus : $('[data-account] :is(a, button)');
+    held?.focus({ preventScroll: true });
+    const redraws = new MutationObserver(() => {
+      if (held?.isConnected || document.activeElement !== document.body) return;
+      held = $('[data-account] :is(a, button)');
+      held?.focus({ preventScroll: true });
+    });
+    redraws.observe(document.body, { childList: true, subtree: true });
+    setTimeout(() => redraws.disconnect(), 5000);
     onClose?.();
   };
   const fromBackdrop = backdropClick(overlay);

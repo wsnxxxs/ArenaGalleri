@@ -166,7 +166,7 @@ body:not([data-preview-mode="model"]) .result-media:has(> a > img[src]:not(.resu
 .footer-links a, .home-link, .text-link { background: linear-gradient(currentColor, currentColor) 0 100% / 0 1px no-repeat; transition: color .2s ease, background-size .45s var(--ease-out); }
 .footer-links a:hover, .home-link:hover, .text-link:hover { background-size: 100% 1px; }
 .collection-toolbar > .collection-search, .input, .collection-search input { transition: border-color .2s ease, background-color .2s ease; }
-.dir-model-toggle .i, .group-toggle .i { transition: transform .35s var(--ease-out); }
+.group-toggle .i { transition: transform .35s var(--ease-out); }
 /* A pressed check pops in. */
 .pick[aria-pressed="true"] .pick-box .i:last-child { animation: motion-pop .4s var(--ease-out); }
 

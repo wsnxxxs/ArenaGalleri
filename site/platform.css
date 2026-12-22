@@ -508,7 +508,6 @@ dialog.sheet.auth-sheet, .auth-overlay .sheet.auth-sheet { width: min(380px, cal
 .board-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .board-meta { margin: 0; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .board-filters { display: flex; flex-wrap: wrap; gap: 8px; }
-.board-display { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin: 12px 0; }
 .board-sample-toggle { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 13px; cursor: pointer; }
 .board-sample-toggle input { width: 15px; height: 15px; margin: 0; flex: none; accent-color: var(--ink); }
 .board-skeleton { min-height: 100vh; }
@@ -774,13 +773,13 @@ dialog.sheet.sitting-sheet { width: min(560px, calc(100% - 32px)); }
 .vote-verdict .arena-tally { color: var(--accent); font: 500 12.5px var(--mono); }
 .arena-mode button { min-height: 30px; padding: 0 11px; font-size: 12.5px; white-space: nowrap; }
 .arena-drawer-tools { display: none; }
-.arena-switched { position: absolute; top: 56px; left: 50%; z-index: 30; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 24px); padding: 9px 14px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--raised); box-shadow: var(--shadow); font-size: 13px; white-space: nowrap; transform: translateX(-50%); animation: arena-switched .35s var(--ease) both; }
+.arena-switched { position: absolute; top: 56px; left: 50%; z-index: 30; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 24px); padding: 9px 14px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--raised); box-shadow: var(--shadow-lg); font-size: 13px; white-space: nowrap; transform: translateX(-50%); animation: arena-switched .35s var(--ease) both; }
 .arena-switched b { overflow: hidden; font: 600 14px var(--serif); text-overflow: ellipsis; }
 .arena-switched.is-gone { opacity: 0; transition: opacity .5s; pointer-events: none; }
 @keyframes arena-switched { from { opacity: 0; transform: translate(-50%, -8px); } }
 @media (prefers-reduced-motion: reduce) { .arena-switched { animation: none; } }
 /* Why the last pair was skipped: in the task-change note's place over the pair, which then sits below it. */
-.arena-why { position: absolute; top: 56px; left: 50%; z-index: 30; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; width: max-content; max-width: calc(100% - 24px); padding: 7px 8px 7px 14px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--raised); box-shadow: var(--shadow); font-size: 13px; transform: translateX(-50%); animation: arena-switched .35s var(--ease) both; }
+.arena-why { position: absolute; top: 56px; left: 50%; z-index: 30; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; width: max-content; max-width: calc(100% - 24px); padding: 7px 8px 7px 14px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--raised); box-shadow: var(--shadow-lg); font-size: 13px; transform: translateX(-50%); animation: arena-switched .35s var(--ease) both; }
 .arena-why.is-gone { opacity: 0; transition: opacity .4s; pointer-events: none; }
 .arena-why-ask { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin: 0; }
 .arena-why-ask b { font-weight: 600; }
@@ -1166,7 +1165,7 @@ dialog.edit-work-sheet { width: min(720px, calc(100% - 32px)); }
 .review-history { margin-top: 28px; }
 .review-history > summary { cursor: pointer; margin-bottom: 12px; color: var(--ink-2); font-size: 13.5px; font-weight: 600; }
 .question-samples .btn { margin-left: 8px; }
-.review-blocked { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 16px; padding: 10px 12px; border-left: 2px solid var(--danger); background: color-mix(in srgb, var(--danger) 9%, transparent); font-size: 13px; }
+.review-blocked { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 16px; padding: 10px 12px; border-left: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 9%, transparent); font-size: 13px; }
 .review-blocked p { flex: 1 1 14em; margin: 0; color: var(--ink-2); }
 .work-main .result-model { margin: 0 0 4px; }
 .work-main h3 { font-size: 17px; }
@@ -2211,9 +2210,9 @@ dialog.sheet.challenge-sheet { width: min(400px, calc(100% - 32px)); }
 .usage-recognize .fine .i { flex: none; width: 14px; height: 14px; margin-top: 3px; }
 .usage-recognize b { color: var(--ink); font-weight: 600; }
 .usage-recognize .fine.is-issue { color: var(--accent); }
-.usage-recognize .names > :not(:last-child)::after { content: "、"; }
+.names > :not(:last-child)::after { content: "、"; }
 .usage-recognize .names:lang(en) { margin-left: 4px; }
-.usage-recognize .names:lang(en) > :not(:last-child)::after { content: ", "; }
+.names:lang(en) > :not(:last-child)::after { content: ", "; }
 .usage-model { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 14px 0 0; }
 .usage-model .field-label { margin: 0; }
 .usage-model b { color: var(--ink); font-weight: 600; font-size: 13.5px; }

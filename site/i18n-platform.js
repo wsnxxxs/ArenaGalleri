@@ -17,7 +17,6 @@ v3 测试计分|v3 trial scoring
 已隐藏 {n} 条|{n} hidden
 真实水平约 95% 可能在 {low}–{high} 分|About 95% likely to be between {low} and {high}
 在榜单中定位|Show in ranking
-查看这道题的作品|View works for this question
 复制链接|Copy link
 查看合成总榜|View composite board
 数据日期|Data from
@@ -994,8 +993,9 @@ ArenaGalleri 运营团队|ArenaGalleri team
 账号已创建，欢迎你，{value}|Account created. Welcome, {value}
 欢迎回来，{value}|Welcome back, {value}
 {value} · 个人中心|{value} · My account
-撤回「{value}」|Remove "{value}"
-也贴一个「{value}」|Add "{value}" too
+撤回「{term}」|Remove "{term}"
+也贴一个「{term}」|Add "{term}" too
+「{term}」{count} 次|"{term}": {count}
 {value} · 已评 {value2} 组|{value} · {value2} evaluations
 类别：{value}|Categories: {value}
 错误：{value}|Error: {value}

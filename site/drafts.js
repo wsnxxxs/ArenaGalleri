@@ -90,5 +90,5 @@ let asking = false;
 export async function signInAgain() {
   if (asking) return;
   asking = true;
-  try { await openAuth({ reason: '登录已过期，重新登录后继续，内容已保留' }); } finally { asking = false; }
+  try { await openAuth({ reason: '登录已过期，重新登录后继续，内容已保留。' }); } finally { asking = false; }
 }

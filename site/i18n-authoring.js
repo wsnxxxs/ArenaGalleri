@@ -555,7 +555,6 @@ export default {
   '粘贴完整提示词，写明玩法、操作方式和胜负条件，并要求交出单个打开即可游玩的 HTML 文件。': 'Paste the full prompt. Describe the mechanics, controls and win conditions, and ask for a single HTML file that plays on open.',
 // Drafts, sign-in and validation
 '草稿已保存在这个标签页': 'Draft saved in this tab',
-'登录已过期，重新登录后继续，内容已保留': 'Your sign-in expired. Sign in again to continue; your content is kept.',
 '登录后继续，已填写的内容会保留': 'Sign in to continue. What you wrote is kept.',
 '登录后提交，已填写的内容会保留': 'Sign in to submit. What you wrote is kept.',
 '登录后重新上传，文件不用再选': 'Sign in to upload again. You do not need to choose the file again.',
