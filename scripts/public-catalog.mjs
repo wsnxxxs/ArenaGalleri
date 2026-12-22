@@ -2,10 +2,17 @@
 const pick = (value, fields) => Object.fromEntries(fields.filter(key => Object.hasOwn(value, key)).map(key => [key, value[key]]));
 
 export function publicCatalog(data, buildInfo) {
+  const listed = new Set(data.models.map(model => model.id));
   return {
     ...pick(data, ['title', 'subtitle', 'description', 'repo', 'schemaVersion']),
     buildInfo: pick(buildInfo, ['datapack', 'catalogDigest', 'schemaVersion']),
-    models: data.models.map(model => pick(model, ['id', 'name', 'vendor', 'logo', 'brandUrl', 'brandName', 'vendorNote', 'aliases'])),
+    models: data.models.map(model => {
+      const item = pick(model, ['id', 'name', 'vendor', 'logo', 'brandUrl', 'brandName', 'vendorNote', 'aliases']);
+      // A retired ID may compact to another model's display name. Keep it separate from aliases.
+      const legacyIds = (data.modelPool ?? []).filter(m => m.replacedBy === model.id && !listed.has(m.id)).map(m => m.id);
+      if (legacyIds.length) item.legacyIds = legacyIds;
+      return item;
+    }),
     harnesses: (data.harnesses ?? []).map(item => pick(item, ['id', 'name', 'kind', 'maker', 'url', 'logo', 'aliases', 'listed'])),
     providers: (data.providers ?? []).map(item => pick(item, ['id', 'name', 'kind', 'operator', 'url', 'logo', 'aliases', 'listed'])),
     tasks: data.tasks.map(task => ({

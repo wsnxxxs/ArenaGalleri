@@ -1,7 +1,7 @@
 import { locale, setPageTitle, t as translate } from './i18n.js';
 import { $$, esc, icon, img, brandMark, reducedMotion } from './ui.js';
 import { catalogState, isSenior, platform } from './platform.js';
-import { previewScreenshotOf, previewZoomKind, screenshotOf } from './work-preview-media.js';
+import { previewScreenshotOf, previewZoomKind } from './work-preview-media.js';
 import { latestAnnouncement, announcementShortDate } from './announcements.js';
 
 // Platform not ruled out: the news pill's row is held open even before there is anything to show.

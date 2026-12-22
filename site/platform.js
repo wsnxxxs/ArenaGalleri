@@ -1,7 +1,7 @@
 import { languageButton, translateText } from './i18n.js';
 // Platform layer: session, uploads, reactions and the dialogs they share. The gallery runs
 // without it as a static archive; `platform.available` is false when no API answers.
-import { $, $$, esc, formatDate, icon } from './ui.js';
+import { $, $$, backdropClick, esc, formatDate, icon } from './ui.js';
 import { bootRead, compatibleBuild, fetchApi, resolveApiMedia, retryRead, setDatapackVersion, staleBuild } from './platform-api.js';
 import { loadTurnstile, mountTurnstile } from './turnstile.js';
 import { CONTACT } from './legal.js';
@@ -108,7 +108,7 @@ function acceptMe(data) {
   platform.qualification = data.qualification ?? null;
 }
 function acceptUser(user) {
-  if ((user?.id ?? null) !== (platform.user?.id ?? null) || user?.role !== platform.user?.role || levelOf(user) !== levelOf(platform.user)) clearPrivate();
+  if ((user?.id ?? null) !== (platform.user?.id ?? null) || user?.role !== platform.user?.role || levelKey(user) !== levelKey(platform.user)) clearPrivate();
   platform.user = user ?? null;
 }
 function connectionFailure(error) {
@@ -220,7 +220,7 @@ function loadSession(request, catalogConnection, refreshActivity = false) {
       if (generation !== accountGeneration || sessionConnection !== task) return false;
       if (!compatibleBuild(frontendBuildInfo, data) || !Object.hasOwn(data, 'user')
         || (data.user !== null && !data.user?.id)) throw new Error('Invalid platform response');
-      const identityChanged = (data.user?.id ?? null) !== (platform.user?.id ?? null) || data.user?.role !== platform.user?.role || levelOf(data.user) !== levelOf(platform.user);
+      const identityChanged = (data.user?.id ?? null) !== (platform.user?.id ?? null) || data.user?.role !== platform.user?.role || levelKey(data.user) !== levelKey(platform.user);
       acceptUser(data.user);
       acceptMe(data);
       if (Object.hasOwn(data, 'review')) platform.review = data.review;
@@ -273,7 +273,7 @@ async function readPlatform(buildInfo, request, bootstrap = false) {
     if (!acceptCatalog(data, buildInfo)) return false;
     if (bootstrap) legacy = true;
     if (bootstrap && generation === accountGeneration) {
-      const identityChanged = (data.user?.id ?? null) !== (platform.user?.id ?? null) || data.user?.role !== platform.user?.role || levelOf(data.user) !== levelOf(platform.user);
+      const identityChanged = (data.user?.id ?? null) !== (platform.user?.id ?? null) || data.user?.role !== platform.user?.role || levelKey(data.user) !== levelKey(platform.user);
       acceptUser(data.user);
       acceptMe(data);
       platform.review = data.review ?? null;
@@ -522,8 +522,10 @@ export const injected = (moderation) => Boolean(moderation?.categories?.includes
 // Senior admins run the site; both staff roles may review and verify their own works.
 export const ROLE_LABELS = { admin: '高级管理员', moderator: '普通管理员', user: '成员' };
 // Levels: 0 member, 1 certified member, 2 moderator, 3 senior admin. Older servers send only a role.
-export const LEVEL_NAMES = ['成员', '认证成员', '普通管理员', '高级管理员'];
+export const LEVEL_NAMES = { 0: '成员', 1: '认证成员', 2: '普通管理员', '2+': '审题管理员', 3: '高级管理员' };
 export const levelOf = (user = platform.user) => (!user ? null : Number.isInteger(user.level) ? user.level : user.role === 'admin' ? 3 : user.role === 'moderator' ? 2 : 0);
+// What a badge shows. Lv2+ is a moderator who may also decide questions; its level number stays 2.
+export const levelKey = (user = platform.user) => (levelOf(user) === 2 && user.questionReview ? '2+' : levelOf(user));
 // "Lv1" in the mono badge, then the name: levels belong to the ink palette, never the red pen.
 export const levelBadge = (level, { name = true } = {}) => `<span class="badge level" aria-hidden="true">Lv${level}</span>${name ? `<span class="level-name">${LEVEL_NAMES[level]}</span>` : ''}`;
 export const levelText = (level) => `Lv${level} ${LEVEL_NAMES[level]}`;
@@ -531,12 +533,13 @@ export const levelText = (level) => `Lv${level} ${LEVEL_NAMES[level]}`;
 export const can = (name, user = platform.user) => Boolean(user && (user.capabilities ? user.capabilities[name] : name === 'canTakeQualificationExam' ? levelOf(user) === 0 : true));
 export const isStaff = (user = platform.user) => user?.role === 'admin' || user?.role === 'moderator';
 export const isSenior = (user = platform.user) => user?.role === 'admin';
+export const canReviewQuestions = (user = platform.user) => isSenior(user) || Boolean(user?.capabilities?.canReviewQuestions);
 export const canDecide = () => platform.sessionReady && isStaff();
 // Staff permissions are separate from public authorship.
 export const byStaff = (item) => (item?.author?.role ?? 'admin') !== 'user';
 // Packaged items have no personal publisher; uploaded works keep their author's name.
 export const bySite = (item) => byStaff(item) && !item?.author?.name;
-// Questions are always reviewed by a person, so a pending one waits for a senior admin.
+// Questions are always reviewed by a person: a senior admin or a Lv2+ reviewer.
 export const QUESTION_LABELS = { pending: '等待人工审核', rejected: '未通过' };
 // A reviewer's reason as its author reads it: the 朱批 on a rejected question, with when it was decided.
 export const reviewVerdict = (moderation, label = '审核意见') => `<div class="question-verdict"><p class="question-verdict-head">${icon('alert')}${label}${moderation.at ? `<span>· <time data-i18n-date="${esc(moderation.at)}">${esc(formatDate(moderation.at))}</time></span>` : ''}</p><p data-i18n-ignore>${esc(moderation.reason)}</p></div>`;
@@ -561,7 +564,9 @@ export function toast(message) {
   toastTimer = setTimeout(() => el.classList.remove('show'), 3200);
 }
 
-export function openDialog({ title, body, className = '', accountBound = false, onClose }) {
+// confirmClose: for sheets that hold edits; returns what would be lost, and Esc, the backdrop
+// and × then ask before closing. close() itself never asks; it is for saves and decisions.
+export function openDialog({ title, body, className = '', accountBound = false, onClose, confirmClose }) {
   const dialog = document.createElement('dialog');
   dialog.className = `sheet ${className}`;
   dialog.innerHTML = `<div class="sheet-in">
@@ -572,10 +577,21 @@ export function openDialog({ title, body, className = '', accountBound = false, 
   const close = () => { if (dialog.open) dialog.close(); };
   const owner = accountVersion();
   const unsubscribe = accountBound ? onPlatformChange(() => { if (owner !== accountVersion()) close(); }) : null;
+  let asking = null;
+  // Resolves whether the sheet closed.
+  const requestClose = () => asking ?? (asking = (async () => {
+    const lost = dialog.open ? confirmClose?.() : '';
+    const leave = !lost || await confirmDialog({ title: '放弃未保存的修改？', message: lost, confirm: '放弃修改', danger: true });
+    asking = null;
+    if (leave) close();
+    return leave;
+  })());
   dialog.addEventListener('close', () => { unsubscribe?.(); dialog.remove(); onClose?.(); });
-  dialog.addEventListener('click', (e) => { if (e.target === dialog || e.target.closest('[data-sheet-close]')) close(); });
+  if (confirmClose) dialog.addEventListener('cancel', (e) => { e.preventDefault(); void requestClose(); });
+  const fromBackdrop = backdropClick(dialog);
+  dialog.addEventListener('click', (e) => { if (fromBackdrop(e) || e.target.closest('[data-sheet-close]')) void requestClose(); });
   dialog.showModal();
-  return { el: dialog, close, setTitle: (text) => { $('.sheet-head h2', dialog).textContent = text; } };
+  return { el: dialog, close, requestClose, setTitle: (text) => { $('.sheet-head h2', dialog).textContent = text; } };
 }
 
 export function confirmDialog({ title, message, confirm = '确认', danger = false, accountBound = false }) {

@@ -1,5 +1,5 @@
 import { languageButton } from './i18n.js';
-import { $, esc, icon, LOGO } from './ui.js';
+import { $, backdropClick, esc, icon, LOGO } from './ui.js';
 import { authMascot, bindAuthMascot } from './auth-mascot.js';
 
 let nextTitle = 0;
@@ -44,8 +44,9 @@ export function openAuthDialog({ title, body, className = '', onClose }) {
     if (returnFocus?.isConnected) returnFocus.focus();
     onClose?.();
   };
+  const fromBackdrop = backdropClick(overlay);
   overlay.addEventListener('click', (event) => {
-    if (event.target === overlay || event.target.closest('[data-sheet-close]')) close();
+    if (fromBackdrop(event) || event.target.closest('[data-sheet-close]')) close();
   });
   panel.addEventListener('keydown', (event) => {
     if (!isTop()) return;

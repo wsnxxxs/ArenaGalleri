@@ -1,5 +1,5 @@
 import { translateText } from './i18n.js';
-// Questions sit on two axes. The category is the kind of work asked for (writing, reasoning, design, 3D):
+// Questions sit on two axes. The category is the kind of work asked for (writing, reasoning, design, 3D, games):
 // it groups the library and the leaderboard, decides which submission formats a question accepts and
 // how its works are judged. Stored names stay as they are, so links and votes keep working; `label` is
 // what readers see. `judging: 'ai'` keeps a category out of blind comparison and the leaderboard; its
@@ -41,6 +41,10 @@ export const CATEGORIES = [
     ],
   },
   {
+    name: '游戏', label: '游戏', note: '打开即玩的网页游戏：玩法、操作与关卡', slug: 'game', glyph: 'game', templates: ['static'], judging: 'vote',
+    subcategories: [],
+  },
+  {
     name: '音乐', label: '音乐', note: '旋律、编曲与音频合成', slug: 'music', glyph: 'music', templates: ['audio'], judging: 'vote',
     subcategories: [
       { name: '氛围音乐', label: '氛围音乐' },
@@ -77,7 +81,9 @@ export const subcategoryOf = (task) => {
 // Unknown categories are judged by vote, as every category was before AI grading.
 export const aiJudged = (task) => categoryOf(task?.category)?.judging === 'ai';
 export const benchmarkTask = (task) => Boolean(task?.benchmarkOnly || categoryOf(task?.category)?.judging === 'benchmark');
-export const votedTask = (task) => !aiJudged(task) && !benchmarkTask(task);
+// Music is compared in guided matches only; the ordinary blind pool does not take it yet.
+export const votedTask = (task) => !aiJudged(task) && !benchmarkTask(task)
+  && (task?.category !== '音乐' || globalThis.SAME_PROMPT_CONFIG?.guidedVoting === true);
 export const catalogQuestionsForBuild = (tasks, guided) => guided ? tasks : tasks.filter((task) => !benchmarkTask(task));
 export const publishableCategories = () => CATEGORIES.filter((c) => c.publish !== false);
 // Only design questions take PDF; a question moved to another category keeps no PDF format.

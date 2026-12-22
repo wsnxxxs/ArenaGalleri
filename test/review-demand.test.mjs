@@ -36,8 +36,7 @@ function environment(param, responses = []) {
     recall: () => undefined, toast: (message) => notices.push(message), signedOut() {}, $$: () => [],
     apiRemembered(path, options) { const next = responses.shift() ?? page('unverified'); reads.push({ path, signal: options.signal }); return next?.promise ?? Promise.resolve(next); },
     api(path, options) { const next = deferred(); details.push({ path, signal: options.signal, ...next }); return next.promise; },
-    openWorkManagement: (_, w) => opened.push(['manage', w.id]), openReview: (_, w, options) => { opened.push(['review', w.id]); dialogs.push({ w, options }); },
-    openContent: (_, w, options) => { opened.push(['content', w.id]); dialogs.push({ w, options }); }, reviewEditor() {}, refreshPlatform: async () => {},
+    openWorkManagement: (_, w, options) => { opened.push(['manage', w.id]); dialogs.push({ w, options }); }, refreshPlatform: async () => {},
   };
   vm.runInNewContext(`${reviewSource}\nglobalThis.mountReview = review;`, state);
   const bucket = state.reviewBucket;
@@ -119,7 +118,7 @@ test('a decision removes its old bucket and platform refresh cannot cancel openi
   const e = environment('unverified', [page('unverified', [work('one'), work('two'), work('three')])]);
   try {
     await e.mounted.ready;
-    const opening = e.root.onclick(e.event('[data-review], [data-content], [data-delete]', { review: 'q/one' }));
+    const opening = e.root.onclick(e.event('[data-manage-work]', { manageWork: 'q/one' }));
     await flush(); e.details[0].resolve({ work: work('one'), question: { id: 'q' } }); await opening;
     const first = e.dialogs[0];
     first.options.onChanged({ ...first.w, bucket: undefined, status: 'verified', reviewed: { gallery: '2026-10-23' }, show_gallery: true });
@@ -129,7 +128,7 @@ test('a decision removes its old bucket and platform refresh cannot cancel openi
     await e.mounted.onPlatformChange('review');
     assert.equal(e.details[1].signal.aborted, false);
     e.details[1].resolve({ work: work('two') }); await flush();
-    assert.deepEqual(e.opened, [['review', 'one'], ['review', 'two']]);
+    assert.deepEqual(e.opened, [['manage', 'one'], ['manage', 'two']]);
     const second = e.dialogs[1];
     second.options.onChanged({ ...second.w, bucket: undefined, status: 'verified', reviewed: { gallery: '2026-10-23' }, show_gallery: true });
     second.options.onDecided(); await flush();
@@ -197,7 +196,7 @@ test('content decisions preserve private question status while recomputing the w
     const e = environment('content', [page('content', [sample], { counts: { content: 1 }, questionChoices: [{ id: 'private', title: 'Private question' }] })]);
     try {
       await e.mounted.ready;
-      const opening = e.root.onclick(e.event('[data-review], [data-content], [data-delete]', { content: 'private/sample' }));
+      const opening = e.root.onclick(e.event('[data-manage-work]', { manageWork: 'private/sample' }));
       await flush(); e.details[0].resolve({ work: sample, question: { id: 'private', title: 'Private question', moderation: { status } } }); await opening;
       e.dialogs[0].options.onChanged({ ...sample, moderation: { status: 'approved' } });
       assert.equal(e.buckets.at(-1), expected);

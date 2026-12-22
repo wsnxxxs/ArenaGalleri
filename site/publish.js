@@ -11,12 +11,19 @@ import { resolveApiMedia } from './platform-api.js';
 import { levelGate } from './level-gate.js';
 import { contentStage, moderated, stageTrack, uploadFlow } from './submit.js';
 import { TEMPLATE_LABELS, categoryLabel, categoryOf, subcategoriesOf, subcategoryOf } from './categories.js';
-import { MUSIC_LLM_NOTICE, categoryField, domainField, subcategoryFieldHtml, syncDomains } from './question-fields.js';
+import { categoryField, domainField, subcategoryFieldHtml, syncDomains } from './question-fields.js';
 import { referenceEditor, referenceSheet, referencesEnabled } from './references.js';
 import { replaceReferenceNote } from './reference-files.js';
 // Drafts staged for a question that does not exist yet.
 const NEW_QUESTION = '__new__';
 const blank = () => ({ title: '', summary: '', category: '', subcategory: '', domains: [], prompt: '', templates: [] });
+// The prompt box says what a category's prompt has to spell out.
+const PROMPT_PLACEHOLDERS = {
+  音乐: '粘贴完整提示词，并明确要求模型制作音乐且导出为单个 .mp3 文件。',
+  PDF: '粘贴完整提示词，并明确要求模型生成并导出为单个 .pdf 文件。',
+  游戏: '粘贴完整提示词，写明玩法、操作方式和胜负条件，并要求交出单个打开即可游玩的 HTML 文件。',
+};
+const promptPlaceholder = ({ category, subcategory }) => PROMPT_PLACEHOLDERS[category === '静态网页' ? subcategory : category] ?? '粘贴所有参与模型需要使用的同一份完整提示词。';
 // kept: the result held while the question is edited; its steps lead back to it.
 const sideSteps = (current, kept = null) => `<ol class="side-steps">${['题目信息', '选择文件', '试加载', '结果信息'].map((label, i) => {
   const text = `<span>0${i + 1}</span>${label}`;
@@ -71,7 +78,7 @@ export function mount(root, ctx) {
     const isPdf = question.category === '静态网页' && question.subcategory === 'PDF';
     const templates = isPdf ? ['pdf'] : category.templates;
     const [only] = templates;
-    if (templates.length === 1) return `<span class="field-label">提交格式</span><input type="hidden" name="templates" value="${only}"><p class="format-fixed">${esc(TEMPLATE_LABELS[only])}</p><p class="fine">${only === 'text' ? '直接粘贴原文，或上传 .txt / .md 文件，站内按统一版式展示；Markdown 支持表格与 LaTeX 公式。' : only === 'audio' ? '必须只上传一个 .mp3 音频文件（不接受压缩包或其他音频格式）；双盲测试将使用统一播放器展示播放键、进度条与全程频谱。' : only === 'pdf' ? '必须只上传一个 .pdf 文件，不接受 .html 或其他格式。' : '上传单个 .html 文件，资源需写进页面。'}</p>`;
+    if (templates.length === 1) return `<span class="field-label">提交格式</span><input type="hidden" name="templates" value="${only}"><p class="format-fixed">${esc(TEMPLATE_LABELS[only])}</p><p class="fine">${only === 'text' ? '直接粘贴原文，或上传 .txt / .md 文件，站内按统一版式展示；Markdown 支持表格与 LaTeX 公式。' : only === 'audio' ? '必须只上传一个 .mp3 音频文件（不接受压缩包或其他音频格式）；双盲测试将使用统一播放器展示播放键、进度条与全程频谱。' : only === 'pdf' ? '必须只上传一个 .pdf 文件，不接受 .html 或其他格式。' : question.category === '游戏' ? '上传单个 .html 文件，脚本、图片与音效写进页面，打开即可游玩。' : '上传单个 .html 文件，资源需写进页面。'}</p>`;
     return `<span class="field-label">允许的提交格式 *</span><div class="format-options">
       ${templates.map((value) => `<label><input type="checkbox" name="templates" value="${value}"${question.templates.includes(value) ? ' checked' : ''}>${TEMPLATE_LABELS[value]}</label>`).join('')}
     </div>`;
@@ -169,7 +176,7 @@ export function mount(root, ctx) {
           <label class="field"><span class="field-label">测试简述 *${changedMark('summary')}</span><textarea class="input" name="summary" required maxlength="400" rows="3" placeholder="需要完成什么？能测出模型的哪些能力？">${esc(question.summary)}</textarea></label>
           ${categoryField(question.category, question.subcategory)}
           ${domainField(platform, question.domains)}
-          <label class="field"><span class="field-label">完整提示词 *${changedMark('prompt')}</span><textarea class="input" name="prompt" required maxlength="20000" rows="12" placeholder="${question.category === '音乐' ? '粘贴完整提示词，并明确要求模型制作音乐且导出为单个 .mp3 文件。' : question.category === '静态网页' && question.subcategory === 'PDF' ? '粘贴完整提示词，并明确要求模型生成并导出为单个 .pdf 文件。' : '粘贴所有参与模型需要使用的同一份完整提示词。'}">${esc(question.prompt)}</textarea><p class="fine music-prompt-guide" data-music-prompt-guide${question.category === '音乐' ? '' : ' hidden'}><b>音乐题提示词要求：</b><span>提示词中须明确要求模型导出单个 .mp3 音频文件。</span><button class="link" type="button" data-act="insert-mp3-note">插入导出 MP3 要求</button></p><p class="fine music-prompt-guide" data-pdf-prompt-guide${question.category === '静态网页' && question.subcategory === 'PDF' ? '' : ' hidden'}><b>PDF 题提示词要求：</b><span>建议在提示词中明确要求模型生成并导出为单个 .pdf 文件。</span><button class="link" type="button" data-act="insert-pdf-note">插入导出 PDF 要求</button></p><p class="fine">题库搜索会匹配提示词全文，技术栈、主题等写在提示词里即可，不另设标签。</p></label>
+          <label class="field"><span class="field-label">完整提示词 *${changedMark('prompt')}</span><textarea class="input" name="prompt" required maxlength="20000" rows="12" placeholder="${promptPlaceholder(question)}">${esc(question.prompt)}</textarea><p class="fine music-prompt-guide" data-music-prompt-guide${question.category === '音乐' ? '' : ' hidden'}><b>音乐题提示词要求：</b><span>提示词中须明确要求模型导出单个 .mp3 音频文件。</span><button class="link" type="button" data-act="insert-mp3-note">插入导出 MP3 要求</button></p><p class="fine music-prompt-guide" data-pdf-prompt-guide${question.category === '静态网页' && question.subcategory === 'PDF' ? '' : ' hidden'}><b>PDF 题提示词要求：</b><span>建议在提示词中明确要求模型生成并导出为单个 .pdf 文件。</span><button class="link" type="button" data-act="insert-pdf-note">插入导出 PDF 要求</button></p><p class="fine">题库搜索会匹配提示词全文，技术栈、主题等写在提示词里即可，不另设标签。</p></label>
           ${refs ? '<div data-ref-host></div>' : ''}
           <div class="field" data-formats>${formatField()}</div>
           ${original ? sampleField() : ''}
@@ -206,9 +213,7 @@ export function mount(root, ctx) {
       const pdfGuide = $('[data-pdf-prompt-guide]', form);
       if (pdfGuide) pdfGuide.hidden = !isPdf;
       const area = $('[name="prompt"]', form);
-      if (area) area.placeholder = isMusic ? '粘贴完整提示词，并明确要求模型制作音乐且导出为单个 .mp3 文件。'
-        : isPdf ? '粘贴完整提示词，并明确要求模型生成并导出为单个 .pdf 文件。'
-          : '粘贴所有参与模型需要使用的同一份完整提示词。';
+      if (area) area.placeholder = promptPlaceholder(question);
     };
     root.oninput = (event) => { if (event.target.matches('[name="prompt"]')) refs?.advise(); markChanged(); };
     root.onchange = (event) => {

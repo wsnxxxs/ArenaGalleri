@@ -13,6 +13,17 @@ export const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)'
 export const pad = (n) => String(n).padStart(2, '0');
 export const byName = (a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' });
 export const formatBytes = (bytes) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
+// A dialog closes on a backdrop click only when the press also began on the backdrop: selecting text
+// in a field and letting go outside the panel ends in a click on the backdrop too.
+export function backdropClick(el) {
+  let pressed = false;
+  el.addEventListener('pointerdown', (event) => { pressed = event.target === el; });
+  return (event) => {
+    const hit = pressed && event.target === el;
+    pressed = false;
+    return hit;
+  };
+}
 
 const ICONS = {
   grid: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>',
@@ -55,6 +66,7 @@ const ICONS = {
   blind: '<rect x="3" y="5.5" width="7.5" height="13" rx="1.5"/><rect x="13.5" y="5.5" width="7.5" height="13" rx="1.5"/><path d="M6.75 10.5v.01M17.25 10.5v.01M5.5 14h2.5M16 14h2.5"/>',
   music: '<path d="M9 17.5V6l10-2v11.5"/><circle cx="6.5" cy="17.5" r="2.5"/><circle cx="16.5" cy="15.5" r="2.5"/>',
   terminal: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="m7.5 9.5 3 2.5-3 2.5M12.5 14.5h4"/>',
+  game: '<path d="M7.5 7.5h9a4.5 4.5 0 0 1 4.4 5.4l-.7 3.7a2.2 2.2 0 0 1-3.7 1.2L14.5 16h-5l-2 1.8a2.2 2.2 0 0 1-3.7-1.2l-.7-3.7a4.5 4.5 0 0 1 4.4-5.4z"/><path d="M8 10.5v3M6.5 12h3M15.5 11h.01M17.5 13h.01"/>',
 };
 export const icon = (name) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
 // Same mark as assets/logo.svg, drawn with theme colours: a solid line (一) over a broken one (亿样).

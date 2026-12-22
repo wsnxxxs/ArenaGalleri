@@ -2,8 +2,8 @@
 // Field names follow the API body of POST /api/works and PATCH /api/works/:task/:id.
 import { $, $$, byName, esc, icon } from './ui.js';
 import { isStaff, platform } from './platform.js';
-import { closestEntry } from './match.js';
-import './suggest.js';
+import { closestEntry, exactModel } from './match.js';
+import { optionItem } from './suggest.js';
 
 const GENERATION_MODES = [
   ['single-turn', '一轮（智能体自主迭代也算一轮）'],
@@ -16,7 +16,7 @@ const INTERVENTIONS = [
 ];
 
 // Efforts the site offers on top of the server's list; free text still accepts any other.
-export const effortOptions = () => ['Default', ...new Set([...(platform.site?.efforts ?? []), 'Ultra', 'Ultracode'])];
+export const effortOptions = () => ['Default', ...new Set([...(platform.site?.efforts ?? []), 'Ultra', 'Ultracode', 'Persistent'])];
 // The suggestion list behind a datalist (see suggest.js); the datalist still names registered entries.
 const suggest = (list) => `data-suggest="${list}" role="combobox" aria-autocomplete="list" aria-expanded="false" autocomplete="off"`;
 
@@ -46,18 +46,18 @@ function usage(ctx) {
 const used = (map, key) => ` data-count="${map.get(key) ?? 0}"`;
 
 function modelOptions(ctx, use) {
-  return [...ctx.DATA.models].sort((a, b) => byName(a.name, b.name)).map((m) => `<option value="${esc(m.name)}" data-model-id="${esc(m.id)}" data-keys="${esc((m.aliases ?? []).join(' '))}"${used(use.models, m.name)}${use.since.has(m.name) ? ` data-since="${use.since.get(m.name)}"` : ''}>${esc(m.vendor)}</option>`).join('');
+  return [...ctx.DATA.models].sort((a, b) => byName(a.name, b.name)).map((m) => `<option value="${esc(m.name)}" data-model-id="${esc(m.id)}" data-model-names="${esc(JSON.stringify({ aliases: m.aliases, legacyIds: m.legacyIds }))}"${used(use.models, m.name)}${use.since.has(m.name) ? ` data-since="${use.since.get(m.name)}"` : ''}>${esc(m.vendor)}</option>`).join('');
 }
 
 // A name that matches no registered model is a custom model and carries its own vendor.
-export const registeredModel = (form, name) => [...$('datalist[data-models]', form).options].find((o) => o.value === name)?.dataset.modelId;
+export const registeredModel = (form, name) => exactModel(name, formModels(form))?.modelId;
 // An unregistered name written like a registered model asks whether that model was meant, so
 // one model does not end up as two leaderboard rows.
 const guessHtml = (name, models) => {
   const guess = name && !models.some((m) => m.value === name) ? closestEntry(name, models) : null;
   return guess ? `是否指 <button class="link" type="button" data-i18n-ignore data-use-model="${esc(guess.value)}">${esc(guess.value)}</button>？` : '';
 };
-const formModels = (form) => [...$('datalist[data-models]', form).options].map((o) => ({ value: o.value, aliases: (o.dataset.keys ?? '').split(/\s+/).filter(Boolean) }));
+const formModels = (form) => [...$('datalist[data-models]', form).options].map(optionItem);
 // Its vendor field starts from the vendor its name suggests (see models.js); set by workFieldsHtml.
 let guessVendor = () => '';
 
@@ -103,8 +103,9 @@ export function workFieldsHtml(ctx, task, work = null, { extra = '', expanded = 
   return `
     <label class="field"><span class="field-label">作品标题<small>选填</small></span><input class="input" name="title" maxlength="40" placeholder="例如：云山古刹" value="${esc(w.title ?? '')}"${autoTitle ? ` data-auto-title="${esc(w.title)}"` : ''}><span class="field-hint">不填则显示为「模型名称 · 推理档位」。</span></label>
     ${variants.length ? `<label class="field"><span class="field-label">提示词版本<i>*</i></span><select class="input" name="promptVariant" required><option value="">选择生成时用的版本</option>${variants.map((v) => option(v.id, v.label, v.id === w.promptVariant).replace('<option ', '<option data-i18n-ignore ')).join('')}</select><span class="field-hint">展厅会把同一模型的各版本合成一张卡片，可切换对比。</span></label>` : ''}
+    ${work ? '' : `<div class="notice" role="note" id="${modelList}-notice">${icon('alert')}<p><b>如果需要提交Helium的作品，请先区分4 Helium和Helium！</b><span>我们有两个不同的模型ID；我们暂不知道区别，但是先按照官方口径区分。</span></p></div>`}
     <div class="field-row">
-      <label class="field"><span class="field-label">模型名称<i>*</i></span><input class="input" name="modelName" required maxlength="60" ${suggest(modelList)} value="${esc(modelName)}" placeholder="选择或填写模型名称"><datalist data-i18n-ignore id="${modelList}" data-models>${modelOptions(ctx, use)}</datalist><span class="field-hint">输入名称或版本号查找，如 56 即 5.6；列表里没有就直接输入新模型名称。</span><span class="field-hint model-guess" data-model-guess role="status">${guessHtml(modelName, ctx.DATA.models.map((m) => ({ value: m.name, aliases: m.aliases ?? [] })))}</span></label>
+      <label class="field"><span class="field-label">模型名称<i>*</i></span><input class="input" name="modelName"${work ? '' : ` aria-describedby="${modelList}-notice"`} required maxlength="60" ${suggest(modelList)} value="${esc(modelName)}" placeholder="选择或填写模型名称"><datalist data-i18n-ignore id="${modelList}" data-models>${modelOptions(ctx, use)}</datalist><span class="field-hint">输入名称或版本号查找，如 56 即 5.6；列表里没有就直接输入新模型名称。</span><span class="field-hint model-guess" data-model-guess role="status">${guessHtml(modelName, ctx.DATA.models.map((m) => ({ value: m.name, aliases: m.aliases, legacyIds: m.legacyIds })))}</span></label>
       <label class="field"><span class="field-label">推理档位<i>*</i></span><input class="input" name="effort" required maxlength="20" ${suggest(effortList)} value="${esc(w.effort ?? '')}" placeholder="选择或填写档位"><datalist id="${effortList}">${efforts.map((e) => `<option value="${esc(e)}"${used(use.efforts, e.toLowerCase())}>${e === 'Default' ? '默认（Default）' : esc(e)}</option>`).join('')}</datalist><span class="field-hint">可选常用档位，也可直接手填；使用默认设置请填 Default。</span></label>
     </div>
     <label class="field" data-other-model${custom ? '' : ' hidden'}><span class="field-label">模型厂商</span><input class="input" name="vendor" maxlength="40" placeholder="例如 OpenAI、DeepSeek" value="${esc(custom ? w.vendor || guess : '')}" data-guess="${esc(guess)}"><span class="field-hint">这是未登记的自定义模型，填写厂商便于展厅归类；能从名称判断时已预填，可修改，不清楚可留空。</span></label>
@@ -117,7 +118,7 @@ export function workFieldsHtml(ctx, task, work = null, { extra = '', expanded = 
       <label class="field"><span class="field-label">人工介入<i>*</i></span><select class="input" name="humanIntervention" required><option value="">请选择</option>${INTERVENTIONS.map(([value, text]) => option(value, text, value === w.humanIntervention)).join('')}</select></label>
     </div>
     <p class="field-hint">只发了一次题目提示词、也没有改代码的作品会进入盲评；多轮或有人工介入的作品只在展厅展示。</p>
-    <details class="more-fields"${expanded || filled ? ' open' : ''}><summary>${icon('right')}补充信息<small>选填 · 简介与补充说明，填了核验更快</small></summary><div class="step-body">
+    <details class="more-fields"${expanded || filled ? ' open' : ''}><summary>${icon('next')}补充信息<small>选填 · 简介与补充说明，填了核验更快</small></summary><div class="step-body">
       <label class="field"><span class="field-label">简介</span><textarea class="input" name="summary" maxlength="200" rows="2" placeholder="一两句话介绍作品的看点">${esc(w.summary ?? '')}</textarea></label>
       <label class="field"><span class="field-label">补充说明</span><textarea class="input" name="note" maxlength="1000" rows="3" placeholder="对话轮次、追加了哪些提示、改了哪些代码等。">${esc(w.note ?? '')}</textarea></label>
       ${extra}
@@ -130,7 +131,8 @@ const defaultTitle = (modelName, effort) => [modelName.trim(), effort.trim()].fi
 export function onWorkFieldChange(form, target) {
   const title = form.elements.title;
   if (['modelName', 'effort'].includes(target.name) && title?.dataset.autoTitle && title.value === title.dataset.autoTitle) {
-    title.value = title.dataset.autoTitle = defaultTitle(form.elements.modelName.value, form.elements.effort.value);
+    const name = form.elements.modelName.value;
+    title.value = title.dataset.autoTitle = defaultTitle(exactModel(name, formModels(form))?.value ?? name, form.elements.effort.value);
   }
   if (target.name === 'modelName') {
     const name = target.value.trim();
@@ -160,10 +162,11 @@ export function readWorkFields(form, task, { requireComplete = true } = {}) {
   const data = Object.fromEntries(new FormData(form));
   const text = (name) => (data[name] ?? '').trim();
   const modelName = text('modelName');
-  const modelId = registeredModel(form, modelName);
+  const model = exactModel(modelName, formModels(form));
+  const modelId = model?.modelId;
   const harnessName = text('harnessName');
   const harnessId = registeredHarness(form, harnessName);
-  const title = text('title') || defaultTitle(modelName, text('effort'));
+  const title = text('title') || defaultTitle(model?.value ?? modelName, text('effort'));
   if (!title) return fail(form, 'modelName', '请填写作品标题，或填写模型名称作为默认标题');
   if (requireComplete && (task?.promptVariants ?? []).length && !data.promptVariant) return fail(form, 'promptVariant', '请选择生成时用的提示词版本');
   if (requireComplete && !modelName) return fail(form, 'modelName', '请选择或填写模型名称');

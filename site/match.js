@@ -66,6 +66,17 @@ function matchScore(query, value, keys = '') {
 // Whether every word of a search appears in the text; an empty search matches everything.
 export const textMatches = (query, text) => !compact(query) || matchScore(query, text) !== null;
 
+// Match literal redirects before treating punctuation as interchangeable in names.
+export function exactModel(name, items) {
+  const literal = text => text.normalize('NFKC').trim().toLowerCase();
+  const id = literal(name);
+  if (!id) return null;
+  const legacy = items.find(item => item.legacyIds?.some(old => literal(old) === id));
+  if (legacy) return legacy;
+  const key = compact(name);
+  return key ? items.find(item => compact(item.value) === key || item.aliases?.some(alias => compact(alias) === key)) ?? null : null;
+}
+
 // items: [{ value, keys, count, since }]: keys holds secondary words such as the vendor or
 // aliases, count the works that use the entry, since when its first work arrived (ms).
 // Returns the matching items, best first; equal matches put the common and the new first.
@@ -73,7 +84,8 @@ export function rankSuggestions(query, items, now = Date.now()) {
   const fresh = newness(items);
   const byUse = (a, b) => weight(b.item, fresh.get(b.item), now) - weight(a.item, fresh.get(a.item), now) || a.index - b.index;
   if (!tokens(query).length) return items.map((item, index) => ({ item, index })).sort(byUse).map((s) => s.item);
-  return items.map((item, index) => ({ item, index, score: matchScore(query, item.value, item.keys) }))
+  const exact = items.some(item => item.modelId) ? exactModel(query, items) : null;
+  return items.map((item, index) => ({ item, index, score: item === exact ? -1 : matchScore(query, item.value, item.keys) }))
     .filter((s) => s.score !== null)
     .sort((a, b) => a.score - b.score || byUse(a, b)).map((s) => s.item);
 }
@@ -83,6 +95,8 @@ export function rankSuggestions(query, items, now = Date.now()) {
 // words and numbers must agree, so neither GPT-5.7 Luna nor Laguna XS is taken for an
 // existing model. items: [{ value, aliases }]; returns the item or null.
 export function closestEntry(name, items) {
+  const exact = exactModel(name, items);
+  if (exact) return exact;
   if (compact(name).length < 3) return null;
   const words = (text) => tokens(text).map((t) => t.replaceAll('.', '')).sort();
   const mine = words(name);

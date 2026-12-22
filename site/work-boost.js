@@ -1,7 +1,7 @@
 // New-work boost on task pages: while the default "added" sort is active, recently
 // added verified works from these vendors move to independent front cards, right
-// after the first card (usually the task's cover lead). They are moved, not copied,
-// so a model keeps its ordinary representative further down the list.
+// after the first card (usually the task's cover lead). They are moved, not copied;
+// the task page then folds a model's other works behind its first card.
 export const BOOST_VENDORS = new Set([
   'OpenAI', 'Anthropic', 'Google', 'xAI', 'Meta', 'Moonshot AI',
   'Z.ai', 'Zhipu AI (Z.ai)', 'DeepSeek', 'ByteDance', 'ByteDance Seed',

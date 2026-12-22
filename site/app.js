@@ -16,7 +16,7 @@ import { initI18n, languageButton, setPageTitle, t as tr } from './i18n.js';
 //   #/me · #/review           personal center · review queue (platform)
 //   #/terms · #/privacy       terms of use and disclaimer · privacy policy
 import { $, $$, LOGO, brandMark, byName, esc, ext, formatBytes, formatDate, icon, img, pad, reducedMotion, store, syncThemeUi, themeButton, versionedMedia } from './ui.js';
-import { STATUS, accountControl, api, arenaScope, arenaText, avatarFace, bySite, catalogState, connectPlatform, can, isStaff, metricsInfo, onPlatformChange, platform, reactionBar, refreshAccountControls, refreshPlatform, requestPlatform, setFaces, setActivityNeeded, startPlatformRecovery, statusBadge, toast } from './platform.js';
+import { STATUS, accountControl, api, arenaScope, arenaText, avatarFace, bySite, canDecide, catalogState, connectPlatform, can, isStaff, metricsInfo, onPlatformChange, platform, reactionBar, refreshAccountControls, refreshPlatform, requestPlatform, setFaces, setActivityNeeded, startPlatformRecovery, statusBadge, toast } from './platform.js';
 import { bootRead } from './platform-api.js';
 import { mount as renderLanding } from './home.js';
 import { startAnnouncements } from './announcements.js';
@@ -726,6 +726,11 @@ const recommendationLabels = { popular: '热门', unanswered: '等你来测', ex
 const homeState = { category: '', subcategory: '', treeOpen: false, domain: '', solveStatus: '', model: '', unanswered: false, query: '', view: 'tasks', sort: Object.hasOwn(questionSorts, store.get('question-sort')) ? store.get('question-sort') : 'random', recommendationBatch: 0, modelQuery: '', vendor: '' };
 // Keep one random position per question until reload, including across filters and catalog updates.
 const questionRandomOrder = new Map();
+// Categories the library lists even before their first question, with what their empty view says.
+const EMPTY_CATEGORY = {
+  游戏: ['游戏分区还没有题目', '欢迎发起第一道游戏题目：写明玩法、操作方式和胜负条件，模型交出一个打开即可游玩的网页。'],
+  音乐: ['音乐分区还没有题目', '为测试LLM制作音乐的能力，不要将生成模型的音乐纳入。欢迎发起第一道音乐题目。'],
+};
 
 // ---- home -----------------------------------------------------------------------------
 // Questioned works stay visible as reference but are left out of every count.
@@ -825,7 +830,7 @@ function renderLibrary(scopes = [], fresh = true) {
     ? img(previewScreenshotOf(t, shown), shown.title, 'question-screenshot-preview', eager)
     : shown?.previewModel || shown?.previewLoader
       ? (shown.previewPoster ? img(shown.previewPoster, '', 'question-model-poster', eager) : coverHtml(shown, '', eager, t))
-      : shown ? coverHtml(shown, '', eager, t) : `<span class="question-placeholder">${icon('text')}<span>${counted(t).length ? '暂无预览图' : '等待第一份答案'}</span></span>`;
+      : shown ? coverHtml(shown, '', eager, t) : `<span class="question-placeholder">${icon(categoryOf(t.category)?.glyph ?? 'text')}<span>${counted(t).length ? '暂无预览图' : '等待第一份答案'}</span></span>`;
   const results = DATA.tasks.flatMap((t) => counted(t).map((r) => ({ t, r })));
   // Build the answer lookup once per catalog, including aliases and unverified answers exactly
   // as the question filter did. A selected model then needs one Set lookup per question.
@@ -1077,11 +1082,11 @@ function renderLibrary(scopes = [], fresh = true) {
     const emptyBox = $('[data-home-empty]');
     emptyBox.hidden = count > 0;
     if (!count) {
-      const emptyMusic = homeState.category === '音乐' && !homeState.subcategory && !homeState.query.trim() && !homeState.domain && !homeState.solveStatus && !homeState.model;
-      const emptySub = Boolean(homeState.subcategory && !homeState.query.trim() && !homeState.domain && !homeState.solveStatus && !homeState.model);
-      $('h3', emptyBox).textContent = emptyMusic ? '音乐分区还没有题目' : emptySub ? '该细分分类还没有题目' : '没有找到这道题';
-      $('p', emptyBox).textContent = emptyMusic
-        ? '为测试LLM制作音乐的能力，不要将生成模型的音乐纳入。欢迎发起第一道音乐题目。'
+      const bare = !homeState.query.trim() && !homeState.domain && !homeState.solveStatus && !homeState.model;
+      const empty = bare && !homeState.subcategory ? EMPTY_CATEGORY[homeState.category] : null;
+      const emptySub = Boolean(bare && homeState.subcategory);
+      $('h3', emptyBox).textContent = empty ? empty[0] : emptySub ? '该细分分类还没有题目' : '没有找到这道题';
+      $('p', emptyBox).textContent = empty ? empty[1]
         : (platform.available ? '换个关键词或筛选条件，或者把它发起成一道新题。' : '换个关键词或筛选条件，或浏览全部题目。');
     }
     $('[data-task-new]')?.toggleAttribute('hidden', count === 0);
@@ -1323,7 +1328,14 @@ function foldOrder(t, results, lead) {
   const ahead = (r) => r.status === 'verified' && modelKey(r) === modelKey(lead);
   return [...ordered.filter(ahead), ...ordered.filter((r) => !ahead(r))];
 }
-const displayedResults = (t, lead = coverLead(t)) => boostOrder(foldOrder(t, groupVariantResults(t, sortedResults(t), taskState.variants), lead), { sort: resultSort, vendorOf });
+// The new-work boost moves single works ahead of their models, so each fold is gathered back
+// behind its first card: opening a chip shows the model's other works right after it.
+function gatherFolds(results) {
+  const folds = new Map();
+  for (const r of results) folds.set(foldKey(r), [...(folds.get(foldKey(r)) ?? []), r]);
+  return [...folds.values()].flat();
+}
+const displayedResults = (t, lead = coverLead(t)) => gatherFolds(boostOrder(foldOrder(t, groupVariantResults(t, sortedResults(t), taskState.variants), lead), { sort: resultSort, vendorOf }));
 function resultVariantButtons(t, r, pane = null) {
   const choices = variantChoices(t, r);
   if (!choices.length) return '';
@@ -1539,6 +1551,7 @@ function resultCard(t, r, coverWork) {
       ${r.status === 'questioned' && r.reason ? `<p data-i18n-ignore class="result-reason">${icon('alert')}<span>${esc(r.reason)}</span></p>` : ''}
       <div class="result-foot">
         ${r.gallery.length ? `<button class="text-action" data-gallery="${esc(r.id)}">${icon('image')}截图 ${r.gallery.length}</button>` : ''}
+        ${canDecide() ? `<button class="text-action" data-manage-work="${esc(r.id)}" aria-label="管理「${esc(r.title)}」">管理</button>` : ''}
         ${reactionBar(workKey(t, r), { locked: !interactive(r) })}
       </div>
     </div>
@@ -1874,6 +1887,8 @@ function renderTask(t) {
     }
     const shot = e.target.closest('[data-shot]');
     if (shot) openCompareLightbox(t, shot.dataset.shot);
+    const manage = e.target.closest('[data-manage-work]');
+    if (manage) void manageWork(manage, t.id, manage.dataset.manageWork);
     const gal = e.target.closest('[data-gallery]');
     if (gal) {
       const r = t.results.find((x) => x.id === gal.dataset.gallery);
@@ -2288,15 +2303,24 @@ function sourceFacts(r) {
 // Staff switches beside a verified work: [button, faces, toast].
 const VIEWER_FACES = { 'arena-on': ['开启盲评', { show_arena: true }, '已开启盲评'], 'arena-off': ['移出盲评', { show_arena: false }, '已移出盲评'],
   hide: ['撤下', { show_gallery: false, show_arena: false }, '已撤下'] };
+// Staff fix a work's information from gallery pages in the review center's sheet.
+async function manageWork(button, taskId, id) {
+  button.disabled = true;
+  try { await (await import('./account.js')).manageWork(context(), taskId, id); }
+  catch (error) { toast(error.message); }
+  finally { button.disabled = false; }
+}
+
 // A work's review state, who published it and how it was made.
-function workFacts(r) {
+function workFacts(t, r) {
   const info = STATUS[r.status];
   const admin = isStaff() && platform.activityReady && r.status === 'verified';
-  const switches = admin ? [r.arena?.state === 'in_pool' ? 'arena-off' : r.arena?.state === 'off' ? 'arena-on' : '', 'hide'].filter(Boolean) : [];
+  const canBlind = votedTask(t);
+  const switches = admin ? [canBlind ? (r.arena?.state === 'in_pool' ? 'arena-off' : r.arena?.state === 'off' ? 'arena-on' : '') : '', 'hide'].filter(Boolean) : [];
   return `<div class="guide-block guide-status" data-status="${r.status}">
     <h3>核验状态</h3>
-    <p class="guide-state">${statusBadge(r.status, { always: true })}${arenaText(r.arena) ? `<span>已公开</span> · <span>${esc(arenaText(r.arena))}</span>` : `<span>${esc(info.hint)}</span>`}</p>
-    ${switches.length ? `<div class="actions">${switches.map((action) => `<button class="btn sm" data-face="${action}">${VIEWER_FACES[action][0]}</button>`).join('')}</div>` : ''}
+    <p class="guide-state">${statusBadge(r.status, { always: true })}${r.status === 'verified' && !canBlind ? '<span>已公开 · 盲评暂未开放</span>' : arenaText(r.arena) ? `<span>已公开</span> · <span>${esc(arenaText(r.arena))}</span>` : `<span>${esc(info.hint)}</span>`}</p>
+    ${canDecide() || switches.length ? `<div class="actions">${canDecide() ? `<button class="btn sm" data-manage-work="${esc(r.id)}">管理作品</button>` : ''}${switches.map((action) => `<button class="btn sm" data-face="${action}">${VIEWER_FACES[action][0]}</button>`).join('')}</div>` : ''}
     ${r.reason ? `<p data-i18n-ignore class="guide-reason">${esc(r.reason)}</p>` : ''}
     <dl class="facts">
       <div><dt>发布</dt><dd class="fact-author-line">${guidedTrial() ? authorEntryHtml(r, { className: 'result-author', avatarClass: 'result-avatar' }) : `<span data-i18n-ignore>${esc(authorName(r))}</span>`}${r.addedAt ? ` · <span data-i18n-date="${esc(r.addedAt)}">${formatDate(r.addedAt)}</span>` : ''}</dd></div>
@@ -2451,7 +2475,7 @@ function createViewer(t) {
         <button class="icon-btn" data-v="guide" aria-label="收起指南">${icon('close')}</button>
       </div>
       ${r.summary ? `<p class="guide-summary"><span data-i18n-ignore>${esc(r.summary)}</span></p>` : ''}
-      ${workFacts(r)}${usageBlock(r, t, { entry: metrics?.supported === true })}
+      ${workFacts(t, r)}${usageBlock(r, t, { entry: metrics?.supported === true })}
       ${platform.available ? `<div class="guide-block"><h3>表情</h3>${reactionBar(workKey(t, r), { locked: !interactive(r) }) || '<p class="fine">存疑作品不再接受互动。</p>'}</div>` : ''}
       ${g.presets?.length ? `<div class="guide-block"><h3>快速跳转</h3>
         <div class="presets">${g.presets.map((p) => `<button class="chip${state.queries[state.active] === p.query ? ' on' : ''}" data-preset="${esc(p.query)}"><span data-i18n-ignore>${esc(p.label)}</span></button>`).join('')}
@@ -2582,6 +2606,8 @@ function createViewer(t) {
       openUsageSheet({ ...r, task: t.id });
       return;
     }
+    const manage = e.target.closest('[data-manage-work]');
+    if (manage) return void manageWork(manage, t.id, manage.dataset.manageWork);
     const face = e.target.closest('[data-face]');
     if (face) {
       const r = byId(state.panes[state.active]);

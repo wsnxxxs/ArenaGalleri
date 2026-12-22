@@ -330,7 +330,7 @@ test('leaderboard unifies 大众榜 and 精选榜 icons, names, order and adds �
       assert.match(curatedPart, /<span>三维<\/span>/);
       assert.match(curatedPart, /<span>音乐<\/span>/);
       assert.match(curatedPart, /<span data-i18n-ignore>专题精选<\/span>/);
-      for (const cat of CATEGORIES.filter((c) => c.judging === 'vote')) {
+      for (const cat of CATEGORIES.filter((c) => c.judging === 'vote' && c.name !== '游戏')) {
         assert.ok(curatedPart.includes(icon(cat.glyph)), `curated nav uses ${cat.glyph} icon for ${cat.label}`);
       }
 
