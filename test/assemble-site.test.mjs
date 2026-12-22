@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 test('assembly excludes private inputs and preserves the previous site when a later build fails', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'gallery-assembly-'));
@@ -15,6 +16,8 @@ test('assembly excludes private inputs and preserves the previous site when a la
   };
   // Use the actual assembly entry point with an isolated local package.
   cpSync(new URL('../scripts/', import.meta.url), join(root, 'scripts'), { recursive: true });
+  // The build minifies with the installed Vite, so the isolated copy needs the same packages.
+  symlinkSync(fileURLToPath(new URL('../node_modules', import.meta.url)), join(root, 'node_modules'), 'junction');
   mkdirSync(join(root, 'site'));
   for (const name of ['media-cdn.js', 'reference-files.js']) {
     cpSync(new URL('../site/' + name, import.meta.url), join(root, 'site', name));
