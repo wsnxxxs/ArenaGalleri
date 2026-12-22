@@ -62,7 +62,8 @@ table.board tr[data-reveal="in"] .range em { animation: motion-pop .35s var(--ea
 /* Pictures develop: a soft blur and a hair of scale resolve as each one decodes. */
 .result-media img, .question-visual img, .home-window-shot img, .shot-img img, .ref-tile img, .work-thumb img { transition: opacity .6s ease, filter .7s var(--ease-out), transform .6s var(--ease-out); }
 .result-media img:not(.is-loaded), .question-visual img:not(.is-loaded), .home-window-shot img:not(.is-loaded), .shot-img img:not(.is-loaded), .ref-tile img:not(.is-loaded), .work-thumb img:not(.is-loaded) { filter: blur(10px); transform: scale(1.025); }
-/* Until then a faint light sweeps the empty frame. */
+/* Until then a faint light sweeps the empty frame, once its picture is on the way. Pictures far below
+   the fold have no src yet (deferred-media.js), and an endless sweep there would keep the page awake. */
 .shot-img, .work-thumb { position: relative; }
 .result-media::after, .question-visual::after, .home-window-shot::after, .shot-img::after, .work-thumb::after,
 .catalog-skeleton .task-card::after, .home-placeholder .home-window-shot::after {
@@ -70,13 +71,13 @@ table.board tr[data-reveal="in"] .range em { animation: motion-pop .35s var(--ea
   background: linear-gradient(100deg, transparent 25%, color-mix(in srgb, var(--ink) 7%, transparent) 50%, transparent 75%);
   transform: translateX(-100%);
 }
-body[data-preview-mode="model"] .result:not(.has-model-preview) .result-media:has(.result-model-poster:not(.is-loaded))::after,
-body[data-preview-mode="model"] .result:not(.has-model-preview) .result-media:not(:has(.result-model-poster)):has(> a > img:not(.is-loaded))::after,
-body:not([data-preview-mode="model"]) .result-media:has(> a > img:not(.result-model-poster):not(.is-loaded))::after,
-.task-card:not(.has-model-preview) .question-visual:has(> img:not(.is-loaded))::after,
-.home-window[data-front] .home-window-shot:has(> img:not(.is-loaded))::after,
-.home-stream-item .home-window-shot:has(> img:not(.is-loaded))::after,
-.shot-img:has(img:not(.is-loaded))::after, .work-thumb:has(img:not(.is-loaded))::after,
+body[data-preview-mode="model"] .result:not(.has-model-preview) .result-media:has(.result-model-poster[src]:not(.is-loaded))::after,
+body[data-preview-mode="model"] .result:not(.has-model-preview) .result-media:not(:has(.result-model-poster)):has(> a > img[src]:not(.is-loaded))::after,
+body:not([data-preview-mode="model"]) .result-media:has(> a > img[src]:not(.result-model-poster):not(.is-loaded))::after,
+.task-card:not(.has-model-preview) .question-visual:has(> img[src]:not(.is-loaded))::after,
+.home-window[data-front] .home-window-shot:has(> img[src]:not(.is-loaded))::after,
+.home-stream-item .home-window-shot:has(> img[src]:not(.is-loaded))::after,
+.shot-img:has(img[src]:not(.is-loaded))::after, .work-thumb:has(img[src]:not(.is-loaded))::after,
 .catalog-skeleton .task-card::after, .home-placeholder .home-window-shot::after { opacity: 1; animation: motion-sweep 1.6s var(--ease-in-out) infinite; }
 .catalog-skeleton .task-card:nth-child(2)::after { animation-delay: .12s; }
 .catalog-skeleton .task-card:nth-child(3)::after { animation-delay: .24s; }
