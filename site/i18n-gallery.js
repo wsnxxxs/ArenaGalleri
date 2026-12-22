@@ -652,4 +652,12 @@ export default {
   '打开即玩的网页游戏：玩法、操作与关卡': 'Browser games that play on open: mechanics, controls and levels',
   '游戏分区还没有题目': 'No questions in Games yet',
   '欢迎发起第一道游戏题目：写明玩法、操作方式和胜负条件，模型交出一个打开即可游玩的网页。': 'Be the first to create a Games question: describe the mechanics, controls and win conditions, and models answer with a web page that plays on open.',
+  '跳到主要内容': 'Skip to main content',
+  '已选 1 件，再选一件即可并排对比': '1 work selected. Pick one more to compare side by side',
+  '已选 2 件，可以并排对比': '2 works selected. Ready to compare',
+  '已清空对比': 'Comparison cleared',
+  '页面没有载入': 'The page did not load',
+  '正在重新载入…': 'Loading again…',
+  '页面出错了，请刷新后重试。': 'Something went wrong. Refresh and try again.',
+  '语言包没有载入，请检查网络后重试。': 'The language file did not load. Check your network and try again.',
 };

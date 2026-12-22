@@ -15,9 +15,9 @@ import { initI18n, languageButton, setPageTitle, t as tr } from './i18n.js';
 //   #/submit/<task>           upload to this task         (platform)
 //   #/me · #/review           personal center · review queue (platform)
 //   #/terms · #/privacy       terms of use and disclaimer · privacy policy
-import { $, $$, LOGO, brandMark, byName, esc, ext, formatBytes, formatDate, icon, img, pad, reducedMotion, store, syncThemeUi, themeButton, versionedMedia } from './ui.js';
+import { $, $$, LOGO, brandMark, byName, esc, ext, formatBytes, formatDate, icon, img, pad, reducedMotion, say, store, syncThemeUi, themeButton, versionedMedia } from './ui.js';
 import { STATUS, accountControl, api, arenaScope, arenaText, avatarFace, bySite, canDecide, catalogState, connectPlatform, can, isStaff, metricsInfo, onPlatformChange, platform, reactionBar, refreshAccountControls, refreshPlatform, requestPlatform, setFaces, setActivityNeeded, startPlatformRecovery, statusBadge, toast } from './platform.js';
-import { bootRead } from './platform-api.js';
+import { bootRead, retryRead } from './platform-api.js';
 import { mount as renderLanding } from './home.js';
 import { startAnnouncements } from './announcements.js';
 import { curatedInfo, invalidateCurated } from './curated.js';
@@ -42,6 +42,7 @@ import { createDeferredMedia } from './deferred-media.js';
 import { cascade, flip, scene, settleIn, slideIn, zoomFrom } from './motion.js';
 
 await initI18n();
+addEventListener('localeerror', () => toast('语言包没有载入，请检查网络后重试。'));
 const deferredMedia = createDeferredMedia();
 const root = $('#app');
 let DATA;
@@ -518,11 +519,34 @@ const entryKey = (r) => `${modelKey(r)}|${normal(r.effort)}`;
 // A work's registered model, including uploads that named one before it was registered.
 const registeredOf = (r) => modelOf(r).id;
 const modelCount = (results) => new Set(results.map((r) => registeredOf(r) ?? modelKey(r))).size;
-// The index and its counts show only registered models with a verified work.
-function exhibitedModels() {
-  const ids = new Set(DATA.tasks.flatMap((t) => t.results.filter((r) => r.status === 'verified').map(registeredOf)));
-  return DATA.models.filter((m) => ids.has(m.id));
+// Who answered what, read once per catalog (mergePlatform clears it): the library, its filters and the
+// home page all ask, and reading it means resolving the model of every work.
+let catalogIndex = null;
+function readCatalog() {
+  if (catalogIndex) return catalogIndex;
+  // Questions each registered model answered, as the library's model filter reads them, and its
+  // verified works by question for the model index.
+  const answered = new Map(), verified = new Map();
+  const answer = (id, taskId) => { if (id) answered.set(id, (answered.get(id) ?? new Set()).add(taskId)); };
+  let works = 0;
+  for (const t of DATA.tasks) {
+    for (const r of counted(t)) {
+      works++;
+      const id = registeredOf(r);
+      answer(id, t.id);
+      if (!id || r.status !== 'verified') continue;
+      if (!verified.has(id)) verified.set(id, new Map());
+      const questions = verified.get(id);
+      if (!questions.has(t.id)) questions.set(t.id, { task: t, works: [] });
+      questions.get(t.id).works.push(r);
+    }
+    if (!benchmarkTask(t) || !Array.isArray(t.benchmark?.rows)) continue;
+    for (const row of t.benchmark.rows) answer(registeredOf({ model: row?.model, modelName: row?.name ?? row?.modelName, vendor: row?.vendor }), t.id);
+  }
+  return (catalogIndex = { answered, verified, works, exhibited: DATA.models.filter((m) => verified.has(m.id)) });
 }
+// The index and its counts show only registered models with a verified work.
+const exhibitedModels = () => readCatalog().exhibited;
 const sortModes = { added: '加入时间（最新在前）', vendor: '模型厂商（A–Z）', name: '模型名字（A–Z）', score: '榜单评分（高到低）' };
 const sortChoices = () => Object.entries(sortModes).filter(([value]) => value !== 'score' || platform.available);
 let resultSort = Object.hasOwn(sortModes, store.get('result-sort')) ? store.get('result-sort') : 'added';
@@ -584,8 +608,25 @@ const interactive = (r) => r.status !== 'questioned';
 const inGallery = (taskId, id) => DATA.tasks.some((t) => t.id === taskId && t.results.some((r) => r.id === id));
 
 // Images fade in once decoded; `load` does not bubble, so listen in the capture phase.
-document.addEventListener('load', (e) => { if (e.target.tagName === 'IMG') e.target.classList.add('is-loaded'); }, true);
-document.addEventListener('error', (e) => { if (e.target.tagName === 'IMG') e.target.classList.add('is-loaded', 'is-broken'); }, true);
+document.addEventListener('load', (e) => {
+  if (e.target.tagName !== 'IMG') return;
+  e.target.classList.add('is-loaded');
+  if (e.target.classList.contains('is-broken')) { e.target.classList.remove('is-broken'); e.target.nextElementSibling?.matches('.img-failed') && e.target.nextElementSibling.remove(); }
+}, true);
+// A picture that did not arrive is asked for once more after a moment, and again when the network
+// returns; until then its frame says there is no screenshot, like a work that has none.
+const PICTURE_FRAMES = '.result-media, .question-visual, .home-window-shot, .shot-img, .slot-thumb, .work-thumb';
+const reloadPicture = (im) => { const { src } = im; im.removeAttribute('src'); im.src = src; };
+document.addEventListener('error', (e) => {
+  const im = e.target;
+  if (im.tagName !== 'IMG' || !im.getAttribute('src')) return;
+  im.classList.add('is-loaded', 'is-broken');
+  if (im.closest(PICTURE_FRAMES) && !im.nextElementSibling?.matches('.img-failed')) im.insertAdjacentHTML('afterend', `<span class="${im.className.replace(/\bis-\w+/g, '')} img-empty img-failed">暂无截图</span>`);
+  if (im.dataset.retried) return;
+  im.dataset.retried = '1';
+  setTimeout(() => { if (im.isConnected && im.classList.contains('is-broken')) reloadPicture(im); }, 3000);
+}, true);
+addEventListener('online', () => $$('img.is-broken').forEach(reloadPicture));
 document.addEventListener('click', (e) => { if (e.target.closest('[data-reload]')) location.reload(); });
 document.addEventListener('click', async (e) => {
   const button = e.target.closest('[data-platform-reconnect]');
@@ -596,6 +637,15 @@ document.addEventListener('click', async (e) => {
   if (button.isConnected) { button.disabled = false; button.textContent = connected ? '已连接' : '重新连接'; }
 });
 const RELOAD = '<button type="button" class="btn primary" data-reload>刷新页面</button>';
+// What went wrong, in the reader's words. The site's own errors are Chinese already; a browser's
+// English text stays in the console.
+function failureText(error) {
+  const text = error?.message ?? String(error ?? '');
+  if (/[\u3400-\u9fff]/.test(text)) return text;
+  console.error(error);
+  if (['TimeoutError', 'AbortError'].includes(error?.name)) return '连接超时，请重试。';
+  return /fetch|import|load|network/i.test(text) ? '连接失败，请检查网络后重试。' : '页面出错了，请刷新后重试。';
+}
 
 // A tab left open across a release keeps its old import map, so a page it loads later can get new
 // modules that link against old ones. The build writes this tab's ?v= to version.json; when they
@@ -607,7 +657,7 @@ async function showLoadFailure(container, error, title, backLink = '') {
     : `<div class="board-empty"><p class="board-empty-title"></p>${details}</div>`;
   const [heading, message] = (backLink ? container : container.firstElementChild).children;
   heading.textContent = title;
-  message.textContent = error?.message ?? String(error);
+  message.textContent = failureText(error);
   if (!loadedVersion) return;
   try {
     const res = await fetch('version.json', { cache: 'no-store', signal: AbortSignal.timeout(3000) });
@@ -638,12 +688,16 @@ function breadcrumbTrail(crumbs = []) {
     ? `<a${c.original ? ' data-i18n-ignore' : ''} href="${esc(back?.up === c.href ? back.href : c.href)}" title="${esc(c.text)}"${back?.up === c.href ? ' data-back' : ''}${c.href === LIBRARY.href ? ' data-home-view="tasks"' : ''}>${esc(c.text)}</a>`
     : `<span${c.original ? ' data-i18n-ignore' : ''} aria-current="page" title="${esc(c.text)}">${esc(c.text)}</span>`}`).join('');
 }
-// Shown under the top bar while the platform and the archive disagree on the data version.
-const platformNotice = () => `<div class="platform-notice" role="status"><div class="wrap platform-notice-in">
-  <span class="platform-notice-mark" aria-hidden="true"></span>
-  <p><strong>有新内容，请刷新</strong><span>刷新后可查看最新作品；上传和盲评可继续使用。</span></p>
-  <button type="button" class="link" data-reload>刷新页面</button>
-</div></div>`;
+// Shown under the top bar while the connection is down, or while the platform and the archive
+// disagree on the data version. Pages that stay up through a change get it redrawn on its own.
+const noticeKind = () => (!platform.available ? '' : platform.connectionError ? 'offline' : platform.stale ? 'stale' : '');
+const platformNotice = (kind = noticeKind()) => `<div data-platform-notice="${kind}">${kind ? `<div class="platform-notice" role="status"><div class="wrap platform-notice-in"><span class="platform-notice-mark" aria-hidden="true"></span>${kind === 'offline'
+  ? '<p><strong>连接暂时中断</strong><span>当前保留上次加载的作品与账户信息，重新连接后更新。</span></p><button type="button" class="link" data-platform-reconnect>重新连接</button>'
+  : '<p><strong>有新内容，请刷新</strong><span>刷新后可查看最新作品；上传和盲评可继续使用。</span></p><button type="button" class="link" data-reload>刷新页面</button>'}</div></div>` : ''}</div>`;
+function refreshNotice() {
+  const box = $('[data-platform-notice]', root);
+  if (box && box.dataset.platformNotice !== noticeKind()) box.outerHTML = platformNotice();
+}
 function header(crumbs = [], showPreviewSetting = false, current = '', { notice = true } = {}) {
   const hasNav = catalogState() !== 'static';
   const navItems = SITE_NAV.filter(([id]) => id !== 'new');
@@ -670,7 +724,7 @@ function header(crumbs = [], showPreviewSetting = false, current = '', { notice 
         ${cta}
       </div>
     </div>
-  </div></header>${notice && platform.available && platform.connectionError ? `<div class="platform-notice" role="status"><div class="wrap platform-notice-in"><span class="platform-notice-mark" aria-hidden="true"></span><p><strong>连接暂时中断</strong><span>当前保留上次加载的作品与账户信息，重新连接后更新。</span></p><button type="button" class="link" data-platform-reconnect>重新连接</button></div></div>` : platform.stale && notice ? platformNotice() : ''}`;
+  </div></header>${notice ? platformNotice() : ''}`;
 }
 // The two 3D views sit under their task; the mode switch names the current one.
 function galleryStageHeader(t, mode) {
@@ -732,13 +786,53 @@ const EMPTY_CATEGORY = {
   音乐: ['音乐分区还没有题目', '为测试LLM制作音乐的能力，不要将生成模型的音乐纳入。欢迎发起第一道音乐题目。'],
 };
 
+// ---- long lists -------------------------------------------------------------------------
+// A long list starts as empty frames of about the right size (studio.css). The cards near the screen
+// are drawn at once and the rest while the page is idle, so find-in-page, printing and Tab still reach
+// every one of them. `draw(card)` fills one frame.
+const nextIdle = globalThis.requestIdleCallback ? (work) => requestIdleCallback(work, { timeout: 400 }) : (work) => setTimeout(work, 16);
+function cardFiller(draw) {
+  const waiting = new Set(), controller = new AbortController();
+  let scheduled = false;
+  const fill = (cards) => { for (const card of cards) if (waiting.delete(card)) draw(card); };
+  const near = () => {
+    const spots = [...waiting].map((card) => [card, card.getBoundingClientRect()]);
+    fill(spots.filter(([, box]) => box.height && box.bottom > -200 && box.top < innerHeight + 400).map(([card]) => card));
+  };
+  const work = () => {
+    scheduled = false;
+    if (controller.signal.aborted) return;
+    const until = performance.now() + 8;
+    for (const card of waiting) { fill([card]); if (performance.now() > until) break; }
+    schedule();
+  };
+  const schedule = () => { if (waiting.size && !scheduled) { scheduled = true; nextIdle(work); } };
+  addEventListener('scroll', () => { if (waiting.size) near(); }, { passive: true, signal: controller.signal });
+  addEventListener('beforeprint', () => fill([...waiting]), { signal: controller.signal });
+  return {
+    // The cards now listed, in order; frames that left the list are no longer drawn.
+    show(cards) {
+      waiting.clear();
+      for (const card of cards) if (!card.firstChild) waiting.add(card);
+      near();
+      schedule();
+    },
+    near,
+    destroy() { controller.abort(); waiting.clear(); },
+  };
+}
+// A pointer crossing the cards on its way elsewhere should not start a model on each of them.
+const DWELL = 150;
+let dwellTimer = 0;
+const dwell = (run) => { clearTimeout(dwellTimer); if (run) dwellTimer = setTimeout(run, DWELL); };
+const previewModule = () => import('./result-previews.js');
+
 // ---- home -----------------------------------------------------------------------------
 // Questioned works stay visible as reference but are left out of every count.
 const counted = (t) => t.results.filter(interactive);
 
 function libraryStart(crumbs) {
-  const works = DATA.tasks.reduce((sum, t) => sum + counted(t).length, 0);
-  const models = exhibitedModels();
+  const { works, exhibited: models } = readCatalog();
   const vendorCount = new Set(models.map((m) => m.vendor || '其他')).size;
   const control = (cls, attrs, pressed, body) => `<button class="${cls}" ${attrs} aria-pressed="${pressed}">${body}</button>`;
   const domains = domainsIn(DATA.tasks, domainList(platform));
@@ -831,25 +925,7 @@ function renderLibrary(scopes = [], fresh = true) {
     : shown?.previewModel || shown?.previewLoader
       ? (shown.previewPoster ? img(shown.previewPoster, '', 'question-model-poster', eager) : coverHtml(shown, '', eager, t))
       : shown ? coverHtml(shown, '', eager, t) : `<span class="question-placeholder">${icon(categoryOf(t.category)?.glyph ?? 'text')}<span>${counted(t).length ? '暂无预览图' : '等待第一份答案'}</span></span>`;
-  const results = DATA.tasks.flatMap((t) => counted(t).map((r) => ({ t, r })));
-  // Build the answer lookup once per catalog, including aliases and unverified answers exactly
-  // as the question filter did. A selected model then needs one Set lookup per question.
-  const answersByModel = new Map();
-  for (const { t, r } of results) {
-    const id = registeredOf(r);
-    if (!id) continue;
-    if (!answersByModel.has(id)) answersByModel.set(id, new Set());
-    answersByModel.get(id).add(t.id);
-  }
-  for (const t of DATA.tasks) {
-    if (!benchmarkTask(t) || !Array.isArray(t.benchmark?.rows)) continue;
-    for (const row of t.benchmark.rows) {
-      const id = registeredOf({ model: row?.model, modelName: row?.name ?? row?.modelName, vendor: row?.vendor });
-      if (!id) continue;
-      if (!answersByModel.has(id)) answersByModel.set(id, new Set());
-      answersByModel.get(id).add(t.id);
-    }
-  }
+  const { answered: answersByModel, verified: modelQuestions, exhibited } = readCatalog();
   const answeredBy = (task, id) => answersByModel.get(id)?.has(task.id) ?? false;
 
   const zoomFor = (task, result) => previewZoomKind(task, result &&
@@ -872,14 +948,14 @@ function renderLibrary(scopes = [], fresh = true) {
       ${top3.length ? `<ol class="backend-card-top3">${top3.map((row, idx) => `<li><span class="backend-card-rank">${esc(pad(row?.rank ?? idx + 1))}</span><span class="backend-card-model" data-i18n-ignore>${esc(row?.name ?? row?.modelName ?? '')}${row?.effort ? ` <small>${esc(row.effort)}</small>` : ''}</span><span class="backend-card-score">${row?.score != null ? Number(row.score).toFixed(2) : '—'}</span></li>`).join('')}</ol>` : '<p class="backend-card-empty">闭卷排名数据</p>'}
     </div>`;
   };
+  const taskFrame = (t) => `<article class="task-card${benchmarkTask(t) ? ' is-backend' : ''}" data-task-card="${esc(t.id)}"></article>`;
   const taskCard = (t) => {
     if (benchmarkTask(t)) {
       const b = t.benchmark ?? {};
       const meta = backendTierMeta(b.tier);
       const weight = b.weight ?? meta?.weight ?? 1;
       const rowCount = Array.isArray(b.rows) ? b.rows.length : 0;
-      return `<article class="task-card is-backend" data-task-card="${esc(t.id)}">
-      <a class="question-visual backend-thumb" href="${taskHref(t)}" aria-label="查看「${esc(t.title)}」的排名数据" tabindex="-1">
+      return `<a class="question-visual backend-thumb" href="${taskHref(t)}" aria-label="查看「${esc(t.title)}」的排名数据" tabindex="-1">
         ${backendCardVisual(t)}
       </a>
       ${taskSolveCornerHtml(t)}
@@ -896,15 +972,13 @@ function renderLibrary(scopes = [], fresh = true) {
           <span class="question-date">闭卷基准 · 权重 ×${esc(weight)}</span>
           <a href="${taskHref(t)}">${rowCount} 条实测${icon('next')}</a>
         </div>
-      </div>
-    </article>`;
+      </div>`;
     }
     const works = counted(t);
     const shown = choicesById.get(t.id).result;
     const zoom = zoomFor(t, shown);
     const artwork = artworkFor(t, shown);
-    return `<article class="task-card" data-task-card="${esc(t.id)}">
-      <a class="question-visual${shown?.previewMode === 'screenshot' ? ' screenshot-thumb' : shown?.previewModel || shown?.previewLoader ? ' model-thumb' : ''}" href="${taskHref(t)}" aria-label="查看「${esc(t.title)}」的全部作品" tabindex="-1"${shown ? ` data-preview-id="${esc(shown.id)}"` : ''}${zoom ? ` data-preview-zoom="${zoom}"` : ''}>
+    return `<a class="question-visual${shown?.previewMode === 'screenshot' ? ' screenshot-thumb' : shown?.previewModel || shown?.previewLoader ? ' model-thumb' : ''}" href="${taskHref(t)}" aria-label="查看「${esc(t.title)}」的全部作品" tabindex="-1"${shown ? ` data-preview-id="${esc(shown.id)}"` : ''}${zoom ? ` data-preview-zoom="${zoom}"` : ''}>
         ${artwork}
       </a>
       ${taskSolveCornerHtml(t)}
@@ -922,10 +996,9 @@ function renderLibrary(scopes = [], fresh = true) {
           ${t.references?.length ? `<span class="question-refs" title="附 ${t.references.length} 张参考图，作答需要识图">${icon('image')}参考图 ${t.references.length}</span>` : ''}
           <a href="${taskHref(t)}">${modelCount(works)} 个模型 · ${works.length} 件作品${icon('next')}</a>
         </div>
-      </div>
-    </article>`;
+      </div>`;
   };
-  const taskCards = rankedTasks(DATA.tasks, recommendationTime).map(({ task: t }) => taskCard(t)).join('');
+  const taskCards = rankedTasks(DATA.tasks, recommendationTime).map(({ task: t }) => taskFrame(t)).join('');
   // Publishing sits in the grid itself, as the first card, so it reads as part of the library.
   const newCard = platform.available ? `<a class="task-card task-new" href="#/new" data-task-new>
       <span class="question-visual task-new-visual" aria-hidden="true"><span class="task-new-stack"><i></i><i></i><i></i></span><span class="task-new-plus">${icon('plus')}</span></span>
@@ -938,22 +1011,10 @@ function renderLibrary(scopes = [], fresh = true) {
     </a>` : '';
 
   const modelsByVendor = new Map();
-  const exhibited = exhibitedModels();
   for (const model of exhibited) {
     const vendor = model.vendor || '其他';
     if (!modelsByVendor.has(vendor)) modelsByVendor.set(vendor, []);
     modelsByVendor.get(vendor).push(model);
-  }
-  // The index lists verified works.
-  const catalogued = results.filter(({ r }) => r.status === 'verified');
-  const modelQuestions = new Map();
-  for (const { t, r } of catalogued) {
-    const id = registeredOf(r);
-    if (!id) continue;
-    if (!modelQuestions.has(id)) modelQuestions.set(id, new Map());
-    const questions = modelQuestions.get(id);
-    if (!questions.has(t.id)) questions.set(t.id, { task: t, works: [] });
-    questions.get(t.id).works.push(r);
   }
   const vendors = [...modelsByVendor.keys()].sort(byName);
   if (!vendors.includes(homeState.vendor)) homeState.vendor = '';
@@ -1022,11 +1083,23 @@ function renderLibrary(scopes = [], fresh = true) {
   // While searching, questions matched by their own words come first and those matched only inside
   // a prompt follow, each showing the stretch of prompt that matched; the chosen sort holds within each.
   const list = $('.task-list', root), cards = $$('[data-task-card]', list);
+  // A row keeps what its card should say, so a card drawn later says it too.
   const rows = new Map(cards.map(card => {
     const choice = choicesById.get(card.dataset.taskCard);
-    return [choice.task.id, { task: choice.task, choice, card, hit: $('[data-prompt-hit]', card), reason: $('[data-question-reason]', card), reasonText: '' }];
+    return [choice.task.id, { task: choice.task, choice, card, snippet: '', reason: '' }];
   }));
-  let matching = [], blindScope = [], blindMarkup;
+  const setText = (el, html) => { if (el.innerHTML !== html) el.innerHTML = html; el.hidden = !html; };
+  const dressTask = ({ card, snippet, reason }) => {
+    if (!card.firstChild) return;
+    setText($('[data-prompt-hit]', card), snippet);
+    setText($('[data-question-reason]', card), reason);
+  };
+  const filler = cardFiller((card) => {
+    const row = rows.get(card.dataset.taskCard);
+    card.innerHTML = taskCard(row.task);
+    dressTask(row);
+  });
+  let matching = [], listed = [], blindScope = [], blindMarkup;
   // Random pairs come from the questions in view, as far as they can be judged.
   const updateBlindAction = () => {
     blindScope = matching.filter(task => votedTask(task) && (platform.arena[task.id]?.entries ?? 0) >= 2);
@@ -1044,18 +1117,13 @@ function renderLibrary(scopes = [], fresh = true) {
     const promptOnly = new Set();
     matching = [];
     for (const row of rows.values()) {
-      const { task, card, hit } = row;
+      const { task, card } = row;
       const excluded = (homeState.category && task.category !== homeState.category) || (homeState.subcategory && subcategoryOf(task) !== homeState.subcategory) || (homeState.domain && !domainsOf(task).includes(homeState.domain)) || (homeState.solveStatus && solveStatusOf(task) !== homeState.solveStatus) || (homeState.model && (homeState.unanswered ? answeredBy(task, homeState.model) : !answeredBy(task, homeState.model)));
       const match = excluded ? null : matchTask(task);
       card.toggleAttribute('hidden', !match);
       const snippet = match?.snippet;
-      hit.toggleAttribute('hidden', !snippet);
-      if (snippet) {
-        const { before, hit: word, after } = snippet;
-        const html = `<span>提示词</span>${esc(before)}<mark>${esc(word)}</mark>${esc(after)}`;
-        if (row.snippet !== html) { hit.innerHTML = html; row.snippet = html; }
-        promptOnly.add(task.id);
-      }
+      row.snippet = snippet ? `<span>提示词</span>${esc(snippet.before)}<mark>${esc(snippet.hit)}</mark>${esc(snippet.after)}` : '';
+      if (snippet) promptOnly.add(task.id);
       if (match) matching.push(task);
     }
     updateBlindAction();
@@ -1070,11 +1138,8 @@ function renderLibrary(scopes = [], fresh = true) {
       list.append(...ranked.map(({ task }) => rows.get(task.id).card));
     }
     for (const row of rows.values()) {
-      const text = recommendationLabels[reasons.get(row.task.id)] ?? '';
-      if (row.reasonText === text) continue;
-      row.reason.toggleAttribute('hidden', !text);
-      row.reason.textContent = text;
-      row.reasonText = text;
+      row.reason = recommendationLabels[reasons.get(row.task.id)] ?? '';
+      dressTask(row);
     }
     $('[data-question-recommendation]').hidden = homeState.sort !== 'recommended' || count === 0;
     $('#h-tasks').innerHTML = [homeState.category ? `<span>${esc(categoryLabel(homeState.category))}</span>` : '', homeState.subcategory ? `<span>${esc(homeState.subcategory)}</span>` : '', homeState.domain ? `<span>${esc(homeState.domain)}</span>` : '', homeState.solveStatus ? `<span>${esc(solveStatusMeta(homeState.solveStatus).label)}</span>` : '', homeState.model ? `<span data-i18n-ignore>${esc(MODELS.get(homeState.model)?.name)}</span>` : '', homeState.model && homeState.unanswered ? '<span>尚未回答</span>' : ''].filter(Boolean).join(' · ') || '全部题目';
@@ -1095,8 +1160,8 @@ function renderLibrary(scopes = [], fresh = true) {
     const unanswered = $('[data-home-unanswered]', root);
     unanswered.hidden = !homeState.model;
     unanswered.setAttribute('aria-pressed', String(homeState.unanswered));
-    const leadImage = $('.task-card:not([hidden]) .question-visual img', root);
-    if (leadImage) leadImage.fetchPriority = 'high';
+    // Hidden panels have no size, so this waits for the panel below when the view just changed.
+    listed = ranked.map(({ task }) => rows.get(task.id).card);
   };
   const filterModels = () => {
     if (!modelsMounted) {
@@ -1128,6 +1193,11 @@ function renderLibrary(scopes = [], fresh = true) {
     if (homeState.view === 'tasks') filterTasks();
     else filterModels();
     $$('[data-home-panel]').forEach((el) => { el.hidden = el.dataset.homePanel !== homeState.view; });
+    if (homeState.view === 'tasks') {
+      filler.show(listed);
+      const leadImage = $('.task-card:not([hidden]) .question-visual img', root);
+      if (leadImage) leadImage.fetchPriority = 'high';
+    }
     $$('.side-nav [data-home-view]').forEach((el) => el.setAttribute('aria-pressed', String(el.dataset.homeView === homeState.view && !(el.dataset.homeView === 'tasks' && (homeState.category || homeState.subcategory || homeState.domain)))));
     $$('[data-tree-group]').forEach((group) => {
       if (!group.querySelector('.side-tree-children-wrap')) return;
@@ -1163,12 +1233,14 @@ function renderLibrary(scopes = [], fresh = true) {
     previews?.setPaused(homeState.view !== 'tasks');
   };
   // Cards that stay move to their new places and new matches fade in (motion.js).
-  const reflow = () => flip(root, filter, '.task-card, .dir-row');
+  const announce = () => say(homeState.view === 'tasks' ? $('[data-home-count]').textContent : $('[data-model-count]').textContent, 700);
+  const reflow = () => { flip(root, filter, '.task-card, .dir-row'); };
   root.oninput = (event) => {
     if (event.target.matches('[data-home-search]')) homeState.query = event.target.value;
     else if (event.target.matches('[data-model-search]')) homeState.modelQuery = event.target.value;
     else return;
     filter();
+    announce();
   };
   root.onchange = (event) => {
     const el = event.target;
@@ -1180,6 +1252,7 @@ function renderLibrary(scopes = [], fresh = true) {
       store.set('question-sort', el.value);
     } else return;
     reflow();
+    announce();
   };
   root.onclick = (event) => {
     if (event.target.closest('[data-home-blind] a')) arenaScope.set(blindScope.map((t) => t.id));
@@ -1213,7 +1286,7 @@ function renderLibrary(scopes = [], fresh = true) {
     if (event.target.closest('[data-model-reset]')) { homeState.vendor = ''; homeState.modelQuery = ''; $('[data-model-search]').value = ''; }
     if (event.target.closest('[data-recommend-refresh]')) homeState.recommendationBatch++;
     if (event.target.closest('[data-home-unanswered]')) homeState.unanswered = !homeState.unanswered;
-    if (category || subBtn || domain || view || event.target.closest('[data-home-reset], [data-model-reset], [data-recommend-refresh], [data-home-unanswered]')) reflow();
+    if (category || subBtn || domain || view || event.target.closest('[data-home-reset], [data-model-reset], [data-recommend-refresh], [data-home-unanswered]')) { reflow(); announce(); }
   };
   root.addEventListener('toggle', (event) => {
     const detail = event.target;
@@ -1244,7 +1317,7 @@ function renderLibrary(scopes = [], fresh = true) {
     previews?.destroy(); previews = null;
     activePreviewKey = key;
     try {
-      const { createQuestionPreviews } = await import('./result-previews.js');
+      const { createQuestionPreviews } = await previewModule();
       if (destroyed || activePreviewKey !== key) return;
       previews = createQuestionPreviews(root, [choice]);
       previews.setPaused(homeState.view !== 'tasks');
@@ -1254,20 +1327,21 @@ function renderLibrary(scopes = [], fresh = true) {
       console.error('Question model previews unavailable:', error);
     }
   }
+  const previewCard = (card) => {
+    const choice = card && !card.hidden && homeState.view === 'tasks' ? choicesById.get(card.dataset.taskCard) : null;
+    if (choice?.result && hasModelPreview(choice.result)) previewModule().catch(() => {});
+    dwell(choice && (() => loadPreviews(choice)));
+  };
   root.onpointerover = (event) => {
-    if (event.pointerType === 'touch' || homeState.view !== 'tasks') return;
+    if (event.pointerType === 'touch') return;
     const visual = event.target.closest('.question-visual');
-    const card = visual?.closest('[data-task-card]');
-    if (!card || visual.contains(event.relatedTarget) || card.hidden) return;
-    loadPreviews(choicesById.get(card.dataset.taskCard));
+    if (!visual?.contains(event.relatedTarget)) previewCard(visual?.closest('[data-task-card]'));
   };
-  root.onfocusin = (event) => {
-    const card = event.target.closest('[data-task-card]');
-    if (card && !card.hidden && homeState.view === 'tasks') loadPreviews(choicesById.get(card.dataset.taskCard));
-  };
+  root.onfocusin = (event) => { if (event.target.matches(':focus-visible')) previewCard(event.target.closest('[data-task-card]')); };
   return {
-    onPlatformChange(reason) {
-      if (reason !== 'activity') { void route({ keepScroll: true }); return; }
+    fill: filler.near,
+    onPlatformChange(reason, change) {
+      if (change.redraw) { void route({ keepScroll: true }); return; }
       updateBlindAction();
       for (const { task, card, choice } of rows.values()) {
         const featured = platform.featured?.[task.id]?.cover ?? null;
@@ -1282,6 +1356,7 @@ function renderLibrary(scopes = [], fresh = true) {
         }
         choice.result = result;
         const artwork = $('.question-visual', card);
+        if (!artwork) continue;
         const screenshot = result?.previewMode === 'screenshot';
         artwork.classList.toggle('screenshot-thumb', Boolean(screenshot));
         artwork.classList.toggle('model-thumb', Boolean(!screenshot && (result?.previewModel || result?.previewLoader)));
@@ -1295,7 +1370,7 @@ function renderLibrary(scopes = [], fresh = true) {
       const lead = $('.task-card:not([hidden]) .question-visual img', root);
       if (lead) lead.fetchPriority = 'high';
     },
-    destroy() { destroyed = true; controller.abort(); previews?.destroy(); activePreviewKey = null; },
+    destroy() { destroyed = true; controller.abort(); filler.destroy(); previews?.destroy(); activePreviewKey = null; },
   };
 }
 
@@ -1305,6 +1380,15 @@ const selectedVariant = (t) => variantsOf(t).find((variant) => variant.id === ta
 const selectedPrompt = (t) => selectedVariant(t)?.prompt ?? t.prompt;
 // Each model leads with one work (per review group); its other works follow, folded until opened.
 const foldKey = (r) => `${r.status}|${modelKey(r)}`;
+function byFold(results) {
+  const folds = new Map();
+  for (const r of results) {
+    const key = foldKey(r);
+    if (folds.has(key)) folds.get(key).push(r);
+    else folds.set(key, [r]);
+  }
+  return folds;
+}
 // The task's cover work heads the verified grid and is drawn large while nothing narrows the list.
 // It needs a few other models around it to read as the lead, and it leads its own model's fold.
 function coverLead(t) {
@@ -1323,18 +1407,15 @@ function foldOrder(t, results, lead) {
     const picks = representatives(results.filter((r) => r.status === status), modelKey, featured);
     picks.forEach((r) => leads.add(r));
   }
-  const ordered = results.filter((r) => leads.has(r)).flatMap((first) => [first, ...results.filter((r) => r !== first && !leads.has(r) && foldKey(r) === foldKey(first))]);
+  const folded = byFold(results.filter((r) => !leads.has(r)));
+  const ordered = results.filter((r) => leads.has(r)).flatMap((first) => [first, ...(folded.get(foldKey(first)) ?? [])]);
   if (!lead) return ordered;
   const ahead = (r) => r.status === 'verified' && modelKey(r) === modelKey(lead);
   return [...ordered.filter(ahead), ...ordered.filter((r) => !ahead(r))];
 }
 // The new-work boost moves single works ahead of their models, so each fold is gathered back
 // behind its first card: opening a chip shows the model's other works right after it.
-function gatherFolds(results) {
-  const folds = new Map();
-  for (const r of results) folds.set(foldKey(r), [...(folds.get(foldKey(r)) ?? []), r]);
-  return [...folds.values()].flat();
-}
+const gatherFolds = (results) => [...byFold(results).values()].flat();
 const displayedResults = (t, lead = coverLead(t)) => gatherFolds(boostOrder(foldOrder(t, groupVariantResults(t, sortedResults(t), taskState.variants), lead), { sort: resultSort, vendorOf }));
 function resultVariantButtons(t, r, pane = null) {
   const choices = variantChoices(t, r);
@@ -1374,7 +1455,7 @@ async function updateResultPreviews(t, preferredId = null) {
     return;
   }
   const results = displayedResults(t).filter((result) => hasModelPreview(result) && (result.previewModel || hosted(result)));
-  const visibleIds = new Set($$('.result[data-id]', root).filter((card) => !card.hidden && card.getClientRects().length).map((card) => card.dataset.id));
+  const visibleIds = new Set($$('.result[data-id]', root).filter((card) => card.firstChild && !card.hidden && card.getClientRects().length).map((card) => card.dataset.id));
   // Without an explicit card target, keep the poster and transfer no model file.
   const selected = preferredId
     ? results.find((result) => result.id === preferredId && visibleIds.has(result.id))
@@ -1386,7 +1467,7 @@ async function updateResultPreviews(t, preferredId = null) {
   activeResultPreviewId = selected?.id ?? null;
   if (!selected) return;
   try {
-    const { createResultPreviews } = await import('./result-previews.js');
+    const { createResultPreviews } = await previewModule();
     if (version !== previewVersion || previewMode !== 'model') return;
     resultPreviews = createResultPreviews(root, { ...t, results: [selected] });
     resultPreviews.setPaused($('#results').hidden);
@@ -1529,23 +1610,29 @@ function adminPoolLine(t, pool) {
   return `<p>盲评池 ${pool?.works ?? 0} 件 · ${pool?.entries ?? 0} 个配置${out ? ` · <a href="#/review/noarena">${out} 件已公开但不在池中</a>` : ''}</p>`;
 }
 
+// Every work has a frame in the list from the start; a filler (cardFiller) draws its card when the
+// frame is listed, so the works folded behind "+N 件" cost nothing until their group is opened.
+let resultFiller = null, leadWork = null, drawnReactions = '';
+const foldChips = new Map();
+const resultFrame = (t, r) => `<article class="result${hasModelPreview(r) ? '' : ' is-screenshot-preview'}${isLead(t, leadWork, r) ? ' is-lead' : ''}" data-vendor="${esc(vendorOf(r))}" data-model="${esc(modelKey(r))}" data-id="${esc(r.id)}" data-status="${r.status}"></article>`;
+const featuredBadge = (t, r) => (platform.featured?.[t.id]?.models?.[modelKey(r)] === r.id ? '<span class="badge featured-badge" title="盲评票选出的代表作">代表作</span>' : '');
+const leadReason = (t) => (t.cover === leadWork.id ? '管理员指定的本题封面' : platform.featured?.[t.id]?.cover === leadWork.id ? '盲评票选的代表作' : '本题封面作品 · 盲评票数足够后改由票选决定');
 // The model is the card's title; the work's own name follows in grey. Summaries stay in the guide.
-function resultCard(t, r, coverWork) {
+function resultCard(t, r) {
   const m = modelOf(r);
   const screenshotPreview = !hasModelPreview(r);
   const screenshot = previewScreenshotOf(t, r);
-  const lead = isLead(t, coverWork, r);
+  const lead = isLead(t, leadWork, r);
   const zoom = screenshotPreview ? previewZoomKind(t, screenshot) : '';
-  return `<article class="result${screenshotPreview ? ' is-screenshot-preview' : ''}${lead ? ' is-lead' : ''}" data-vendor="${esc(vendorOf(r))}" data-model="${esc(modelKey(r))}" data-id="${esc(r.id)}" data-status="${r.status}">
-    <div class="result-media"${zoom ? ` data-preview-zoom="${zoom}"` : ''}>
+  return `<div class="result-media"${zoom ? ` data-preview-zoom="${zoom}"` : ''}>
       <a href="${viewHref(t, r.id)}" aria-label="在线预览：${esc(r.title)}，${esc(label(r))}">${screenshotPreview && screenshot ? img(screenshot, r.title, 'result-screenshot-preview') : coverHtml(r, 'result-screenshot-preview', false, t)}${!screenshotPreview && r.previewPoster ? img(r.previewPoster, '', 'result-model-poster') : ''}<span class="play">${icon('arrow')}在线预览</span></a>
       ${lead ? '<span class="lead-seal" aria-hidden="true"><span>代表</span></span>' : ''}
       ${t.results.length > 1 ? `<button class="pick" data-pick="${esc(r.id)}" aria-pressed="false" aria-label="加入对比：${esc(r.title)}"><span class="pick-box">${icon('plus')}${icon('check')}</span><span class="pick-text">对比</span></button>` : ''}
     </div>
     <div class="result-body">
       ${resultVariantButtons(t, r)}
-      <p class="result-model">${brandMark(m, 'brand-mark sm')}<b><span data-i18n-ignore>${esc(m.name)}</span></b>${resultBadges(r)}${aiJudged(t) ? aiScoreBadge(r) : ''}${platform.featured?.[t.id]?.models?.[modelKey(r)] === r.id ? '<span class="badge featured-badge" title="盲评票选出的代表作">代表作</span>' : ''}${statusBadge(r.status, { reason: r.reason })}</p>
-      ${lead ? `<p class="lead-why">${t.cover === coverWork.id ? '管理员指定的本题封面' : platform.featured?.[t.id]?.cover === coverWork.id ? '盲评票选的代表作' : '本题封面作品 · 盲评票数足够后改由票选决定'}</p>` : ''}
+      <p class="result-model">${brandMark(m, 'brand-mark sm')}<b><span data-i18n-ignore>${esc(m.name)}</span></b>${resultBadges(r)}${aiJudged(t) ? aiScoreBadge(r) : ''}${featuredBadge(t, r)}${statusBadge(r.status, { reason: r.reason })}</p>
+      ${lead ? `<p class="lead-why">${leadReason(t)}</p>` : ''}
       <h3><a href="${viewHref(t, r.id)}"><span data-i18n-ignore>${esc(r.title)}</span>${icon('arrow')}</a></h3>
       <p class="result-by">${guidedTrial() ? authorEntryHtml(r, { className: 'result-author', avatarClass: 'result-avatar' }) : `<span data-i18n-ignore>${esc(authorName(r))}</span>`} <span>发布</span>${sourceLine(r) || r.tool ? ` · ${sourceLine(r) ? sourceHtml(r) : `<span data-i18n-ignore>${esc(r.tool)}</span>`}` : ''}${r.addedAt ? ` · <span data-i18n-date="${esc(r.addedAt)}">${formatDate(r.addedAt)}</span>` : ''}</p>${cardUsage(r)}
       ${r.status === 'questioned' && r.reason ? `<p data-i18n-ignore class="result-reason">${icon('alert')}<span>${esc(r.reason)}</span></p>` : ''}
@@ -1554,8 +1641,33 @@ function resultCard(t, r, coverWork) {
         ${canDecide() ? `<button class="text-action" data-manage-work="${esc(r.id)}" aria-label="管理「${esc(r.title)}」">管理</button>` : ''}
         ${reactionBar(workKey(t, r), { locked: !interactive(r) })}
       </div>
-    </div>
-  </article>`;
+    </div>`;
+}
+// What the list says about a card (its fold and whether it is picked), on cards that are drawn.
+function dressResult(card) {
+  const { id } = card.dataset, at = taskState.picks.indexOf(id);
+  card.classList.toggle('picked', at >= 0);
+  if (!card.firstChild) return;
+  const pick = $('[data-pick]', card);
+  if (pick && (pick.getAttribute('aria-pressed') !== String(at >= 0) || at >= 0)) {
+    pick.setAttribute('aria-pressed', String(at >= 0));
+    $('.pick-text', pick).textContent = at >= 0 ? `已选 ${at + 1}` : '对比';
+  }
+  // The comparison bar is at the end of the page; from the keyboard it is one Tab away from the pick.
+  $('.pick-go', card)?.remove();
+  if (at >= 0 && taskState.picks.length === 2) pick?.insertAdjacentHTML('afterend', `<a class="pick-go" href="#/${esc(taskState.task)}/${taskState.picks.map(esc).join('/vs/')}">并排对比</a>`);
+  const chip = foldChips.get(id);
+  let button = $('[data-fold]', card);
+  if (!chip) { button?.remove(); return; }
+  if (!button) {
+    button = Object.assign(document.createElement('button'), { type: 'button', className: 'fold-chip' });
+    button.dataset.fold = chip.key;
+    $('.result-model', card).append(button);
+  }
+  button.setAttribute('aria-expanded', String(chip.open));
+  button.setAttribute('aria-label', chip.open ? `收起 ${chip.name} 的其余作品` : `展开 ${chip.name} 的另外 ${chip.more} 件作品`);
+  button.title = chip.open ? '收起' : `同一模型的另外 ${chip.more} 件作品（其他档位或版本）`;
+  button.textContent = chip.open ? '收起' : `+${chip.more} 件`;
 }
 
 // The list splits by review state: verified works lead, unverified
@@ -1565,20 +1677,19 @@ const GROUPS = [
   { status: 'unverified', title: '未验证', note: '等待管理员核验 · 可以浏览和贴表情，暂不参与盲评' },
   { status: 'questioned', title: '存疑', note: '核验存疑 · 仅供参考，不参与互动与盲评' },
 ];
-function resultGroup(t, g, items, coverWork) {
+function resultGroup(t, g, items) {
   const head = `<div class="group-head"><h3>${g.title}<span class="group-count" data-group-count>${items.length}</span></h3><p>${g.note}</p>${g.status === 'questioned' ? `<span class="group-toggle" aria-hidden="true"><span class="when-open">收起</span><span class="when-closed">展开</span>${icon('next')}</span>` : ''}</div>`;
-  const grid = `<div class="result-grid" data-group="${g.status}">${items.map((r) => resultCard(t, r, coverWork)).join('')}</div>`;
+  const grid = `<div class="result-grid" data-group="${g.status}">${items.map((r) => resultFrame(t, r)).join('')}</div>`;
   return g.status === 'questioned'
     ? `<details class="result-group is-questioned" data-group-wrap><summary>${head}</summary>${grid}</details>`
     : `<section class="result-group" data-group-wrap>${head}${grid}</section>`;
 }
 function resultGroups(t) {
-  const coverWork = coverLead(t);
-  const sorted = displayedResults(t, coverWork);
-  if (t.results.every((r) => r.status === 'verified')) return `<div class="result-grid" data-group="verified">${sorted.map((r) => resultCard(t, r, coverWork)).join('')}</div>`;
+  const sorted = displayedResults(t, leadWork);
+  if (t.results.every((r) => r.status === 'verified')) return `<div class="result-grid" data-group="verified">${sorted.map((r) => resultFrame(t, r)).join('')}</div>`;
   return GROUPS.map((g) => {
     const items = sorted.filter((r) => r.status === g.status);
-    return items.length ? resultGroup(t, g, items, coverWork) : '';
+    return items.length ? resultGroup(t, g, items) : '';
   }).join('');
 }
 
@@ -1595,8 +1706,7 @@ const familyShown = (t) => taskState.view === 'family' && hasLineage(t);
 // a product line stays together and runs Gemini 3.1 → 3.7 → 3.8 → 4.x, then each effort low to max.
 const lineage = (a, b) => modelOf(a).name.localeCompare(modelOf(b).name, 'en', { numeric: true, sensitivity: 'base' }) || effortRank(a) - effortRank(b);
 function familyView(t) {
-  const coverWork = coverLead(t);
-  const shown = displayedResults(t, coverWork);
+  const shown = displayedResults(t, leadWork);
   const vendors = new Map();
   for (const r of shown.filter((item) => item.status !== 'questioned')) vendors.set(vendorOf(r), [...(vendors.get(vendorOf(r)) ?? []), r]);
   const models = (list) => new Set(list.map(modelKey)).size;
@@ -1608,9 +1718,9 @@ function familyView(t) {
   const questioned = shown.filter((r) => r.status === 'questioned');
   return `<div class="family-list">${rows.map(({ vendor, list }) => `<section class="family" data-family${vendor ? '' : ' data-family-rest'}>
       <header class="family-head">${vendor ? brandMark(modelOf(list[0]), 'brand-mark') : ''}<h3>${vendor ? esc(vendor) : '其他厂商'}</h3><p data-family-count></p></header>
-      <div class="family-strip">${list.map((r) => resultCard(t, r, coverWork)).join('')}</div>
+      <div class="family-strip">${list.map((r) => resultFrame(t, r)).join('')}</div>
     </section>`).join('')}</div>
-    ${questioned.length ? resultGroup(t, GROUPS[2], questioned, coverWork) : ''}`;
+    ${questioned.length ? resultGroup(t, GROUPS[2], questioned) : ''}`;
 }
 const viewControl = (t) => !hasLineage(t) ? '' : `<div class="seg task-view" role="group" aria-label="作品排列">${[['featured', '精选', '每个模型先看一件代表作'], ['family', '同门', '按厂商分组，同一家按系列与版本排开']]
   .map(([value, text, hint]) => `<button data-task-view="${value}" aria-pressed="${value === (familyShown(t) ? 'family' : 'featured')}" title="${hint}">${text}</button>`).join('')}</div>`;
@@ -1653,10 +1763,56 @@ function showTaskUsage(t) {
 function showCardUsage(t) {
   if (taskState.task !== t.id) return;
   for (const card of $$('[data-results] .result[data-id]')) {
+    if (!card.firstChild) continue;
     const line = cardUsage(t.results.find((r) => r.id === card.dataset.id));
     $('.result-usage', card)?.remove();
     if (line) $('.result-by', card)?.insertAdjacentHTML('afterend', line);
   }
+}
+// The ways to take part in this question, for this reader.
+function taskActions(t) {
+  const pool = platform.arena[t.id];
+  const promptNote = t.promptPending ? '提示词暂未公开' : t.references?.length ? `查看题面 · 附参考图 ${t.references.length}` : '查看完整题面';
+  return `<button type="button" class="task-act is-prompt" data-open-prompt="actions" aria-haspopup="dialog" aria-expanded="${Boolean(taskState.promptOpener)}"><span class="task-act-mark" aria-hidden="true">${icon('file')}</span><span><b>提示词</b><small>${promptNote}</small></span></button>
+    ${platform.available ? `${aiJudged(t) ? act('judge', '', icon('reason'), 'AI 评分', '暂未开放', '推理题由 AI 评分，不参与盲评和排行榜')
+      : !platform.activityReady ? act('judge', '', AB, '参与盲评', platform.activityError ? '统计暂未载入 <button class="link" type="button" data-platform-reconnect>重新连接</button>' : '统计加载中…')
+      : (pool?.entries ?? 0) >= 2 ? act('judge', `#/arena/${esc(t.id)}`, AB, '参与盲评', `可盲评 ${pool.works} 件`) : act('judge', '', AB, '参与盲评', '作品不足', '至少需要两个模型配置的作品进入盲评池')}
+    ${t.acceptsUploads ? act('upload', `#/submit/${esc(t.id)}`, icon('upload'), '上传作品', platform.user && !can('canSubmitWork') ? '需要 Lv1 认证成员' : '交一份你的答案') : act('upload', '', icon('upload'), '暂不接受投稿', t.promptPending ? '提示词原文尚未公开' : '这道题暂时关闭了投稿')}` : ''}`;
+}
+const boardInvite = (t) => ((platform.arena[t.id]?.entries ?? 0) >= 2 ? `<a class="block-hint text-link" href="#/arena/${esc(t.id)}">参与这道题的盲评${icon('right')}</a>` : '');
+const reactionsNow = () => (platform.activityReady ? platform.reactions : Boolean(platform.activityError));
+// Statistics and account changes land on the page in place: the cards, their pictures and what the
+// reader is doing all stay.
+function patchTask(t) {
+  const refocus = holdFocus();
+  const previousLead = leadWork, reactions = reactionsNow();
+  leadWork = coverLead(t);
+  const works = new Map(t.results.map((r) => [r.id, r]));
+  for (const card of $$('.result[data-id]', root)) {
+    const r = works.get(card.dataset.id);
+    const lead = isLead(t, leadWork, r);
+    // A card that gains or loses the lead is laid out differently, so it is drawn again.
+    if (lead !== isLead(t, previousLead, r)) { card.classList.toggle('is-lead', lead); card.replaceChildren(); }
+    if (!card.firstChild) continue;
+    if (lead) $('.lead-why', card).textContent = leadReason(t);
+    const badge = featuredBadge(t, r), shown = $('.featured-badge', card);
+    if (Boolean(badge) !== Boolean(shown)) {
+      shown?.remove();
+      const line = $('.result-model', card), after = $('.status, .fold-chip', line);
+      if (badge) after ? after.insertAdjacentHTML('beforebegin', badge) : line.insertAdjacentHTML('beforeend', badge);
+    }
+    if (reactions === drawnReactions) continue;
+    $('.result-foot > :is(.reactions, [role="status"])', card)?.remove();
+    $('.result-foot', card).insertAdjacentHTML('beforeend', reactionBar(workKey(t, r), { locked: !interactive(r) }));
+  }
+  drawnReactions = reactions;
+  if (!familyShown(t)) applySort(t);
+  filterResults(t);
+  $('.task-acts', root).innerHTML = taskActions(t);
+  $('[data-pool-line]', root).innerHTML = isStaff() && platform.activityReady ? adminPoolLine(t, platform.arena[t.id]) : '';
+  const invite = $('[data-board-invite]', root);
+  if (invite) invite.innerHTML = boardInvite(t);
+  refocus();
 }
 function renderTask(t) {
   if (taskState.task !== t.id) {
@@ -1676,17 +1832,9 @@ function renderTask(t) {
   taskState.picks = taskState.picks.filter((id) => t.results.some((r) => r.id === id));
   const hasCaptures = t.results.some((r) => Object.keys(r.captures).length);
   const captureNotes = t.results.filter((r) => r.captureNote).map((r) => `<span data-i18n-ignore>${esc(r.title)}</span>：<span data-i18n-ignore>${esc(r.captureNote)}</span>`);
-  const works = counted(t);
-  const pool = platform.arena[t.id];
-  const promptNote = t.promptPending ? '提示词暂未公开' : t.references?.length ? `查看题面 · 附参考图 ${t.references.length}` : '查看完整题面';
-  const promptBtn = `<button type="button" class="task-act is-prompt" data-open-prompt="actions" aria-haspopup="dialog" aria-expanded="${Boolean(taskState.promptOpener)}"><span class="task-act-mark" aria-hidden="true">${icon('file')}</span><span><b>提示词</b><small>${promptNote}</small></span></button>`;
-  const actions = `<div class="task-acts">
-    ${promptBtn}
-    ${platform.available ? `${aiJudged(t) ? act('judge', '', icon('reason'), 'AI 评分', '暂未开放', '推理题由 AI 评分，不参与盲评和排行榜')
-      : !platform.activityReady ? act('judge', '', AB, '参与盲评', platform.activityError ? '统计暂未载入 <button class="link" type="button" data-platform-reconnect>重新连接</button>' : '统计加载中…')
-      : (pool?.entries ?? 0) >= 2 ? act('judge', `#/arena/${esc(t.id)}`, AB, '参与盲评', `可盲评 ${pool.works} 件`) : act('judge', '', AB, '参与盲评', '作品不足', '至少需要两个模型配置的作品进入盲评池')}
-    ${t.acceptsUploads ? act('upload', `#/submit/${esc(t.id)}`, icon('upload'), '上传作品', platform.user && !can('canSubmitWork') ? '需要 Lv1 认证成员' : '交一份你的答案') : act('upload', '', icon('upload'), '暂不接受投稿', t.promptPending ? '提示词原文尚未公开' : '这道题暂时关闭了投稿')}` : ''}
-  </div>`;
+  leadWork = coverLead(t);
+  drawnReactions = reactionsNow();
+  foldChips.clear();
 
   root.innerHTML = `${header([LIBRARY, { text: t.title, original: true }], false, 'questions')}<div class="app-layout task-layout">
     <aside class="app-sidebar">
@@ -1703,8 +1851,8 @@ function renderTask(t) {
         <a class="side-link" href="${sandtableHref(t)}">${icon('full')}三维沙盘<span class="nav-ext">${icon('arrow')}</span></a>
         <a class="side-link" href="#/${t.id}/exhibition">${icon('grid')}原作展厅<span class="nav-ext">${icon('arrow')}</span></a>` : ''}
       </nav>
-      <div class="side-facts"><p>${modelCount(works)} 个模型 · ${new Set(works.map(vendorOf)).size} 家厂商</p>
-        ${isStaff() && platform.activityReady ? adminPoolLine(t, pool) : ''}</div>
+      <div class="side-facts"><p>${modelCount(counted(t))} 个模型 · ${new Set(counted(t).map(vendorOf)).size} 家厂商</p>
+        <div data-pool-line>${isStaff() && platform.activityReady ? adminPoolLine(t, platform.arena[t.id]) : ''}</div></div>
       <section class="side-prompt" aria-labelledby="side-prompt-title">
         <div class="side-prompt-head"><h2 id="side-prompt-title">题面</h2>
           ${variantsOf(t).length ? `<div class="seg" role="group" aria-label="提示词版本">${variantsOf(t).map((variant) => `<button type="button" data-prompt-variant="${esc(variant.id)}" aria-pressed="${variant.id === taskState.promptVariant}"><span data-i18n-ignore>${esc(variant.label)}</span></button>`).join('')}</div>` : ''}
@@ -1715,7 +1863,7 @@ function renderTask(t) {
     </aside>
     <main class="workspace page">
     <section id="results" data-panel="results" class="collection-panel">
-      <div class="collection-heading"><div class="collection-title"><h2 id="filter-heading">全部作品</h2><span id="filter-count">${t.results.length} 件作品</span>${aigcLabel()}</div>${actions}</div>
+      <div class="collection-heading"><div class="collection-title"><h2 id="filter-heading">全部作品</h2><span id="filter-count">${t.results.length} 件作品</span>${aigcLabel()}</div><div class="task-acts">${taskActions(t)}</div></div>
       <div class="collection-toolbar">${searchControl('work', '搜索模型或作品', taskState.query)}<div class="toolbar-actions">${viewControl(t)}${previewControl()}<label class="result-sort">厂商<select data-vendor-filter aria-label="按模型厂商筛选">
         <option value="">全部厂商（${t.results.length}）</option>
         ${vendors.map((v) => `<option value="${esc(v)}"${v === taskState.vendor ? ' selected' : ''}>${esc(v)}（${vendorCounts.get(v)}）</option>`).join('')}
@@ -1741,7 +1889,7 @@ function renderTask(t) {
     </section>` : ''}
 
     ${platform.available && !aiJudged(t) ? `<section id="board" data-panel="board" class="block wrap" hidden>
-      <div class="block-head"><h2>榜单</h2><p>这道题的盲评结果 · 按模型与推理档位分别计分</p>${(pool?.entries ?? 0) >= 2 ? `<a class="block-hint text-link" href="#/arena/${esc(t.id)}">参与这道题的盲评${icon('right')}</a>` : ''}</div>
+      <div class="block-head"><h2>榜单</h2><p>这道题的盲评结果 · 按模型与推理档位分别计分</p><span data-board-invite>${boardInvite(t)}</span></div>
       <div id="board-body"><p class="muted">正在载入榜单…</p></div>
     </section>` : ''}${usageSection(t)}
     ${footer()}</main></div>
@@ -1763,45 +1911,49 @@ function renderTask(t) {
     </div>
   </div>`;
   const promptModal = $('[data-prompt-modal]', root);
-  const promptButtons = $$('[data-open-prompt]', root);
+  const promptButtons = () => $$('[data-open-prompt]', root);
   const setPromptOpen = (opener = null) => {
     const previous = taskState.promptOpener;
     taskState.promptOpener = opener?.dataset.openPrompt ?? null;
     const open = Boolean(opener);
     promptModal.hidden = !open;
-    promptButtons.forEach((button) => button.setAttribute('aria-expanded', String(open)));
+    promptButtons().forEach((button) => button.setAttribute('aria-expanded', String(open)));
     for (const el of root.children) if (el !== promptModal) el.inert = open;
     document.body.classList.toggle('has-prompt-modal', open);
     if (open) {
       deferredMedia.refresh(promptModal);
       $('[data-close-prompt]', promptModal).focus({ preventScroll: true });
     } else {
-      promptButtons.find((button) => button.dataset.openPrompt === previous)?.focus({ preventScroll: true });
+      promptButtons().find((button) => button.dataset.openPrompt === previous)?.focus({ preventScroll: true });
     }
   };
   let promptBackdropDown = false;
   promptModal?.addEventListener('pointerdown', (event) => {
     promptBackdropDown = event.target === promptModal;
   });
-  if (taskState.promptOpener) setPromptOpen(promptButtons.find((button) => button.dataset.openPrompt === taskState.promptOpener));
+  if (taskState.promptOpener) setPromptOpen(promptButtons().find((button) => button.dataset.openPrompt === taskState.promptOpener));
   setPageTitle([{ text: t.title, original: true }, DATA.title]);
   void loadMetrics().then((info) => { showTaskUsage(t); if (info.supported) showCardUsage(t); });
+  const byId = new Map(t.results.map((r) => [r.id, r]));
+  resultFiller = cardFiller((card) => { card.innerHTML = resultCard(t, byId.get(card.dataset.id)); dressResult(card); });
   syncTaskView(t);
   filterResults(t);
   syncPicks(t);
+  const announce = () => say($('#filter-count').textContent, 700);
 
   root.oninput = (e) => {
     if (!e.target.matches('[data-work-search]')) return;
     taskState.query = e.target.value;
     filterResults(t);
+    announce();
     updateResultPreviews(t);
   };
 
   root.onchange = (e) => {
     if (e.target.matches('[data-task-curated]')) return void saveTaskCurated(e.target);
-    if (e.target.matches('[data-vendor-filter]')) { taskState.vendor = e.target.value; flip(root, () => filterResults(t)); updateResultPreviews(t); }
-    if (e.target.matches('[data-harness-filter]')) { taskState.harness = e.target.value; flip(root, () => filterResults(t)); updateResultPreviews(t); }
-    if (e.target.matches('[data-provider-filter]')) { taskState.provider = e.target.value; flip(root, () => filterResults(t)); updateResultPreviews(t); }
+    if (e.target.matches('[data-vendor-filter]')) { taskState.vendor = e.target.value; flip(root, () => filterResults(t)); announce(); updateResultPreviews(t); }
+    if (e.target.matches('[data-harness-filter]')) { taskState.harness = e.target.value; flip(root, () => filterResults(t)); announce(); updateResultPreviews(t); }
+    if (e.target.matches('[data-provider-filter]')) { taskState.provider = e.target.value; flip(root, () => filterResults(t)); announce(); updateResultPreviews(t); }
     if (!e.target.matches('[data-result-sort]')) return;
     setResultSort(e.target.value);
     flip(root, () => applySort(t));
@@ -1849,7 +2001,7 @@ function renderTask(t) {
       const result = t.results.find((item) => item.id === resultVariant.dataset.variantResult);
       taskState.variants.set(variantKey(result), result.id);
       taskState.picks = taskState.picks.map((id) => id === previousId ? result.id : id);
-      card.outerHTML = resultCard(t, result, coverLead(t));
+      card.outerHTML = resultFrame(t, result);
       applySort(t); filterResults(t); syncPicks(t); settleImages(); updateResultPreviews(t);
       if (restoreFocus) $(`[data-result-variant][data-variant-result="${CSS.escape(result.id)}"][aria-pressed="true"]`, root)?.focus({ preventScroll: true });
     }
@@ -1910,13 +2062,15 @@ function renderTask(t) {
     if (!initialPlatformSettled || previewMode !== 'model' || $('#results').hidden) return;
     const media = event.target.closest?.('.result-media');
     const card = media?.closest('.result[data-id]');
-    if (!card || card.hidden || media.contains(event.relatedTarget)) return;
-    updateResultPreviews(t, card.dataset.id);
+    if (media?.contains(event.relatedTarget)) return;
+    const target = card && !card.hidden ? byId.get(card.dataset.id) : null;
+    if (target && hasModelPreview(target)) previewModule().catch(() => {});
+    dwell(target && (() => updateResultPreviews(t, target.id)));
   };
   root.onpointerover = (event) => {
     if (event.pointerType !== 'touch') requestCardPreview(event);
   };
-  root.onfocusin = requestCardPreview;
+  root.onfocusin = (event) => { if (event.target.matches(':focus-visible')) requestCardPreview(event); };
   return (event) => {
     if (!taskState.promptOpener || event.defaultPrevented || lightbox.isOpen) return;
     if (event.key === 'Escape') {
@@ -2006,6 +2160,12 @@ function taskPage(t) {
   return {
     scoreTask: t.id,
     ready: updateResultPreviews(t),
+    fill: () => resultFiller?.near(),
+    onPlatformChange(reason, change) {
+      if (change.redraw) { void route({ keepScroll: true }); return; }
+      if (reason === 'pricing') showCardUsage(t);
+      else patchTask(t);
+    },
     destroy({ keepTaskScores = false } = {}) {
       document.removeEventListener('keydown', onPromptKey);
       if (!keepTaskScores) {
@@ -2021,6 +2181,8 @@ function taskPage(t) {
       resultPreviews?.destroy();
       resultPreviews = null;
       activeResultPreviewId = null;
+      resultFiller?.destroy();
+      resultFiller = null;
       document.body.classList.remove('has-tray');
     },
   };
@@ -2029,7 +2191,10 @@ function taskPage(t) {
 function applySort(t) {
   const cards = new Map($$('.result').map((el) => [el.dataset.id, el]));
   const sorted = displayedResults(t);
-  $$('.result-grid[data-group]').forEach((grid) => grid.append(...sorted.filter((r) => r.status === grid.dataset.group).map((r) => cards.get(r.id)).filter(Boolean)));
+  $$('.result-grid[data-group]').forEach((grid) => {
+    const order = sorted.filter((r) => r.status === grid.dataset.group).map((r) => cards.get(r.id)).filter(Boolean);
+    if (order.some((card, i) => grid.children[i] !== card)) grid.append(...order);
+  });
   resultPreviews?.refresh();
 }
 
@@ -2059,21 +2224,9 @@ function filterResults(t) {
     const open = !unfolded && group?.count > 1 && taskState.open.has(group.key);
     el.hidden = !matches.has(id) || (!unfolded && !first && !open);
     el.classList.toggle('is-fold-open', open);
-    let button = $('[data-fold]', el);
-    if (unfolded || !first || group.count < 2) { button?.remove(); return; }
-    if (!button) {
-      button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'fold-chip';
-      button.dataset.fold = group.key;
-      $('.result-model', el).append(button);
-    }
-    const more = group.count - 1;
-    const name = modelOf(group.first).name;
-    button.setAttribute('aria-expanded', String(open));
-    button.setAttribute('aria-label', open ? `收起 ${name} 的其余作品` : `展开 ${name} 的另外 ${more} 件作品`);
-    button.title = open ? '收起' : `同一模型的另外 ${more} 件作品（其他档位或版本）`;
-    button.textContent = open ? '收起' : `+${more} 件`;
+    if (unfolded || !first || group.count < 2) foldChips.delete(id);
+    else foldChips.set(id, { key: group.key, open, more: group.count - 1, name: modelOf(group.first).name });
+    dressResult(el);
   });
   // The cover is drawn large only over the full list; a filter or search shows plain matches.
   $$('.result-grid').forEach((grid) => grid.classList.toggle('is-filtering', filtering));
@@ -2094,6 +2247,7 @@ function filterResults(t) {
   $('#filter-heading').textContent = taskState.vendor || '全部作品';
   $('#filter-count').textContent = variantsOf(t).length ? `${modelCount(shown)} 个模型 · ${shown.length} 组结果 · ${t.results.length} 份作品` : `${modelCount(shown)} 个模型 · ${shown.length} 件作品`;
   $('.filter-empty').hidden = shown.length > 0;
+  resultFiller?.show($$('.result', root).filter((el) => !el.hidden));
   prioritizeResultLead();
   resultPreviews?.refresh();
 }
@@ -2104,16 +2258,13 @@ function togglePick(t, id) {
   if (picks.includes(id)) taskState.picks = picks.filter((x) => x !== id);
   else taskState.picks = hasExhibition(t) ? [...picks, id] : [...picks, id].slice(-2);
   syncPicks(t);
+  const { length } = taskState.picks;
+  say(length === 1 ? '已选 1 件，再选一件即可并排对比' : length === 2 ? '已选 2 件，可以并排对比' : length ? `已选 ${length} 件` : '已清空对比');
 }
 
 function syncPicks(t) {
   const picks = taskState.picks;
-  $$('[data-pick]').forEach((el) => {
-    const on = picks.includes(el.dataset.pick);
-    el.setAttribute('aria-pressed', String(on));
-    el.closest('.result')?.classList.toggle('picked', on);
-    $('.pick-text', el).textContent = on ? `已选 ${picks.indexOf(el.dataset.pick) + 1}` : '对比';
-  });
+  $$('.result[data-id]', root).forEach(dressResult);
   const tray = $('.tray');
   if (!tray) return;
   tray.hidden = !picks.length;
@@ -2307,7 +2458,7 @@ const VIEWER_FACES = { 'arena-on': ['开启盲评', { show_arena: true }, '已�
 async function manageWork(button, taskId, id) {
   button.disabled = true;
   try { await (await import('./account.js')).manageWork(context(), taskId, id); }
-  catch (error) { toast(error.message); }
+  catch (error) { toast(failureText(error)); }
   finally { button.disabled = false; }
 }
 
@@ -2806,26 +2957,79 @@ const visits = new Map();
 let currentVisit = null;
 let nextVisit = Date.now();
 let back = null;
-// Returns the scroll position to restore (the page's own when the reader went back to it) and
-// whether this is such a return.
+// Where the reader is in a page: the scroll, and the card at the top of the screen with its offset.
+// Cards that have not been on screen only have an estimated height (studio.css), so a long list is
+// found again by its card rather than by the number of pixels above it. Its layout position counts:
+// on arrival the card is still rising into place.
+const topOf = (el) => { let top = -scrollY; for (; el; el = el.offsetParent) top += el.offsetTop; return top; };
+function placeNow() {
+  const card = scrollY ? $$('.task-card[data-task-card], .result[data-id]', root).find((el) => el.offsetHeight && topOf(el) + el.offsetHeight > 80) : null;
+  return { scroll: scrollY, card: card && focusKey(card), top: card && topOf(card) };
+}
+function land({ scroll, card, top }) {
+  const settle = () => {
+    const el = card && $(card, root);
+    if (el?.offsetHeight && Math.abs(topOf(el) - top) > 1) scrollBy(0, topOf(el) - top);
+  };
+  scrollTo(0, scroll);
+  settle();
+  page?.fill?.();
+  if (!card) return;
+  settle();
+  // Heights around the screen are final once those cards have been laid out.
+  requestAnimationFrame(() => { settle(); requestAnimationFrame(settle); });
+}
+// A selector for a control that still matches after its page is drawn again.
+const quoted = (value) => `"${CSS.escape(value)}"`;
+function focusKey(el) {
+  if (el.id) return `#${CSS.escape(el.id)}`;
+  const own = [...el.attributes].filter(({ name }) => ['href', 'name'].includes(name) || (name.startsWith('data-') && !/^data-(?:i18n|reveal|media|home-work)/.test(name)));
+  const card = el.parentElement?.closest('[data-id], [data-task-card]');
+  const scope = card ? `[${card.dataset.id ? 'data-id' : 'data-task-card'}=${quoted(card.dataset.id ?? card.dataset.taskCard)}] ` : '';
+  return `${scope}${el.localName}${own.map(({ name, value }) => `[${name}=${quoted(value)}]`).join('')}`;
+}
+// A card links to its page more than once, so a control is its selector and its turn among the matches.
+const spotOf = (el) => { const key = focusKey(el); return { key, at: $$(key, root).indexOf(el) }; };
+const findSpot = ({ key, at }) => { const same = $$(key, root); return same[at] ?? same[0]; };
+// Remembers the focused control and its text selection; the returned function puts both back if a
+// redraw took them away.
+function holdFocus() {
+  const el = document.activeElement;
+  if (!el || el === document.body || !root.contains(el)) return () => {};
+  const spot = spotOf(el);
+  const range = el.matches('input[type="search"], input[type="text"], textarea') ? [el.selectionStart, el.selectionEnd] : null;
+  return () => {
+    if (document.activeElement !== document.body) return;
+    const next = findSpot(spot);
+    next?.focus({ preventScroll: true });
+    if (range && next === document.activeElement) next.setSelectionRange(...range);
+  };
+}
+// The link last followed, which is where focus returns when the reader comes back.
+let followed = null;
+document.addEventListener('click', (event) => { followed = event.target.closest('a[href]'); }, true);
+// Returns the place to restore (the page's own when the reader went back to it) and whether this is
+// such a return.
 function retrace(from) {
   const here = placeOf(location.hash);
-  // The page being left is still on screen, so its address and scroll are taken as it goes.
-  if (from && currentVisit) Object.assign(visits.get(currentVisit), { hash: new URL(from).hash || '#/', scroll: scrollY });
+  // The page being left is still on screen, so its address, scroll and focus are taken as it goes.
+  const link = followed?.isConnected ? followed : document.activeElement;
+  followed = null;
+  if (from && currentVisit) Object.assign(visits.get(currentVisit), { hash: new URL(from).hash || '#/', place: placeNow(), focus: root.contains(link) && link !== root ? spotOf(link) : null });
   const visit = history.state?.visit;
   let entry = visits.get(visit);
   const returning = entry?.key === here.key;
   if (!returning) {
     // `from` is the history entry just before this one, when this visit followed a link from it.
     nextVisit = Math.max(nextVisit, visit ?? 0);
-    entry = { key: here.key, visit: visit ?? ++nextVisit, from: visit ? null : currentVisit, scroll: 0 };
+    entry = { key: here.key, visit: visit ?? ++nextVisit, from: visit ? null : currentVisit };
     visits.set(entry.visit, entry);
     if (!visit) history.replaceState({ ...history.state, visit: entry.visit }, '');
   }
   currentVisit = entry.visit;
   entry.hash = location.hash;
   resolveBack(entry, here);
-  return { scroll: returning ? entry.scroll : 0, returning };
+  return { place: returning ? entry.place : null, focus: returning ? entry.focus : null, returning };
 }
 function resolveBack(entry, here) {
   entry.key = here.key;
@@ -2920,7 +3124,10 @@ function stable(map, key, fresh) {
   return Object.assign(kept, fresh);
 }
 let mergedCatalog = null;
+const sameCatalog = () => mergedCatalog?.works === platform.works && mergedCatalog?.questions === platform.questions && mergedCatalog?.state === catalogState();
 function mergePlatform() {
+  if (sameCatalog()) return;
+  catalogIndex = null;
   mergedCatalog = { works: platform.works, questions: platform.questions, state: catalogState() };
   if (!['ready', 'static'].includes(catalogState())) { DATA.tasks = []; return; }
   const listed = platform.available ? new Map(catalogQuestionsForBuild(platform.questions, guidedTrial()).map((q) => [q.id, q])) : null;
@@ -2976,7 +3183,9 @@ async function route({ keepScroll = false, from = null } = {}) {
   // Direct links enter before the catalog identifies their question. Reuse the
   // visit when a redraw can finally resolve its parent.
   if (!visit && currentVisit && currentVisit === history.state?.visit) resolveBack(visits.get(currentVisit), placeOf(location.hash));
-  const scrollBack = keepScroll ? scrollY : visit?.scroll ?? 0;
+  const place = (keepScroll ? placeNow() : visit?.place) ?? { scroll: 0 };
+  // A redraw in place gives focus back to the control the reader was using.
+  const refocus = visit ? null : holdFocus();
   // The page's items rise in on arrival and a card's picture can carry over into the viewer (motion.js).
   const motion = scene(root, { navigation: from !== null, from });
   const viaTransition = Boolean(motion.transition && document.startViewTransition && document.visibilityState === 'visible');
@@ -2987,7 +3196,7 @@ async function route({ keepScroll = false, from = null } = {}) {
     // bounds the whole wait, so a page still fetching its code cross-fades in with its own loading
     // state rather than leaving the old screen frozen.
     const transition = document.startViewTransition(async () => {
-      drawing = show(version, visit, scrollBack);
+      drawing = show(version, visit, place);
       const started = performance.now();
       const drawn = await Promise.race([drawing, delay(HOLD)]);
       if (drawn) await Promise.race([drawn.ready, delay(Math.max(0, HOLD - (performance.now() - started)))]);
@@ -2996,11 +3205,13 @@ async function route({ keepScroll = false, from = null } = {}) {
     transition.ready.then(motion.play, motion.play);
     transition.finished.then(motion.settle, motion.settle);
     await transition.updateCallbackDone.catch(() => {});
-  } else drawing = show(version, visit, scrollBack);
+  } else drawing = show(version, visit, place);
   const shown = viaTransition ? await drawing?.catch(() => {}) : await drawing;
   if (version === routeVersion) {
     motion.arrive();
     if (!viaTransition) motion.play();
+    if (refocus) refocus();
+    else if (from) arrive(visit);
   }
   if (version !== routeVersion || !shown?.ready) return motion.done();
   // A page that loads its data is only as tall as its loading state at first, so the way back
@@ -3010,18 +3221,42 @@ async function route({ keepScroll = false, from = null } = {}) {
   motion.done();
   if (version !== routeVersion) return;
   settleImages();
-  if (shown.scrolls && scrollBack && scrollY === landed) scrollTo(0, scrollBack);
+  if (shown.scrolls && place.scroll && scrollY === landed) land(place);
   motion.arrive();
+  if (refocus) refocus();
+  else if (from && document.activeElement === document.body) arrive(visit, false);
 }
+// After a link is followed the keyboard and the screen reader start at the new page's heading; on the
+// way back they return to the link that was used.
+function arrive(visit, announce = true) {
+  if (announce) say(document.title.split(' · ')[0]);
+  const active = document.activeElement;
+  if (active !== document.body && active?.isConnected && !active.closest('.topbar')) return;
+  const link = visit?.focus && findSpot(visit.focus);
+  if (link?.getClientRects().length) return link.focus({ preventScroll: true });
+  const heading = $('h1', root) ?? $('main', root);
+  if (!heading) return;
+  if (!heading.hasAttribute('tabindex')) heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+}
+document.addEventListener('click', (event) => {
+  if (!event.target.closest('[data-skip]')) return;
+  const main = $('main', root) ?? root;
+  if (!main.hasAttribute('tabindex')) main.tabIndex = -1;
+  main.focus();
+});
 
 // Every address shows one page. A page is whatever its renderer returns, all fields optional:
 //   ready             a promise for its first data (route waits on it, see above)
 //   fullscreen        it keeps its own scroll
 //   onPlatformChange  it redraws itself when the session or reviews change; without it the
-//                     router draws the page again in place
+//                     router draws the page again in place. It gets the reason and { redraw }:
+//                     whether the catalog or the reader's role changed, so patching is not enough
+//   fill              it draws the cards near the screen now (see cardFiller)
 //   destroy           it lets go of timers, listeners and frames
 // Pages may also set root.on* handlers; tearing a page down clears them.
 function teardown(options) {
+  dwell(null);
   page?.destroy?.(options);
   page = null;
   root.onclick = root.onchange = root.oninput = root.onsubmit = root.onkeydown = root.onpointerover = root.onfocusin = null;
@@ -3030,7 +3265,7 @@ function teardown(options) {
 
 // Tears down the page on screen and draws the one at the address. Resolves to nothing when a
 // newer route has taken over.
-async function show(version, visit, scrollBack) {
+async function show(version, visit, place) {
   if (version !== routeVersion) return;
   const parts = routeParts(location.hash);
   const [taskId, a, vs, b] = parts ?? [];
@@ -3056,9 +3291,12 @@ async function show(version, visit, scrollBack) {
     notFound('路径参数编码无效');
   } else if (!taskId && page?.home) {
     refreshAccountControls();
+    refreshNotice();
     page.onPlatformChange();
   } else if (works.length && page?.task === t && page.update) page.update(works);
   else {
+    // A new page starts at the top, so its list draws the cards that will be seen first.
+    if (!place.scroll) scrollTo(0, 0);
     // Session/activity arrivals redraw the same task. Its public score read belongs
     // to that task, while leaving it (including a withdrawal) still cancels the read.
     teardown({ keepTaskScores: Boolean(t && !inViewer && !inExhibition && page?.scoreTask === t.id) });
@@ -3109,7 +3347,8 @@ async function show(version, visit, scrollBack) {
   syncThemeUi();
   settleImages();
   const scrolls = !page?.fullscreen;
-  if (scrolls) scrollTo(0, scrollBack);
+  if (scrolls) land(place);
+  drawnFor = readerKey();
   return { ready: page?.ready, scrolls };
 }
 
@@ -3167,34 +3406,41 @@ async function show(version, visit, scrollBack) {
 })();
 
 // Signing in or out, a review or an upload: merge the new state and redraw what shows it.
+// What a page draws differently for this reader: staff see their tools on every card.
+const readerKey = () => `${isStaff()} ${canDecide()}`;
+let drawnFor = '';
 onPlatformChange((reason) => {
   if (!DATA) return;
+  const refocus = holdFocus();
   refreshAccountControls();
+  refreshNotice();
+  refocus();
   // A lightweight account check leaves the public catalog alone. A session
   // refresh can also fetch a new catalog (e.g. after logout), which must merge.
   const sessionOnly = ['session', 'session-ready'].includes(reason);
-  const sameCatalog = mergedCatalog?.works === platform.works && mergedCatalog?.questions === platform.questions && mergedCatalog?.state === catalogState();
-  if (sessionOnly && sameCatalog && !page?.awaitingSession && !page?.fullscreen) return;
+  if (sessionOnly && sameCatalog() && !page?.awaitingSession && !page?.fullscreen) return;
+  // Statistics give each work a new record for its owner, but only a new list of questions, or
+  // another role, changes what the pages are made of.
+  const redraw = mergedCatalog?.questions !== platform.questions || mergedCatalog?.state !== catalogState() || drawnFor !== readerKey();
   mergePlatform();
   if (page?.task && !DATA.tasks.includes(page.task)) { void route({ keepScroll: true }); return; }
   const activeRoute = location.hash.replace(/^#\/?/, '').split('/')[0];
   if (reason === 'identity' && ['new', 'submit', 'me', 'review'].includes(activeRoute)) { void route({ keepScroll: true }); return; }
   if (sessionOnly && !page?.awaitingSession && !page?.home && !page?.fullscreen) return;
-  if (reason === 'activity' && ['new', 'submit'].includes(location.hash.replace(/^#\/?/, '').split('/')[0]) && !page?.awaitingActivity) return;
-  if (page?.onPlatformChange) return page.onPlatformChange(reason);
+  if (reason === 'activity' && ['new', 'submit'].includes(activeRoute) && !page?.awaitingActivity) return;
+  if (page?.onPlatformChange) return page.onPlatformChange(reason, { redraw });
   route({ keepScroll: true });
 });
 
-try {
+const readData = () => retryRead(async (timeout, tries) => {
+  const res = await ((!tries && bootRead('data')) || fetch('data.json', { cache: 'no-cache', signal: AbortSignal.timeout(timeout) }));
+  if (res.status === 429) throw { kind: 'limited', message: '访问较频繁，请稍后再试。', retryAt: 0 };
+  if (!res.ok) throw { kind: 'http', message: '服务暂时不可用，请稍后重试。' };
+  return res.json();
+});
+async function start() {
   const requests = requestPlatform();
-  const res = await (bootRead('data') ?? fetch('data.json', { cache: 'no-cache', signal: AbortSignal.timeout(15000) }));
-  if (res.status === 429) {
-    const error = new Error('请稍后刷新页面。');
-    error.status = 429;
-    throw error;
-  }
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  DATA = await res.json();
+  DATA = await readData();
   PACK = new Map(catalogQuestionsForBuild(DATA.tasks, guidedTrial())
     .map(({ results, ...task }) => [task.id, { task, works: new Map(results.map((r) => [r.id, r])) }]));
   // 媒体缓存钥匙：数据包提交号前 8 位，nginx 长缓存依赖它换包失效。
@@ -3213,7 +3459,7 @@ try {
   void loadPricing().then((pricing) => {
     const where = location.hash.replace(/^#\/?/, '').split('/')[0];
     if (!costShown(pricing) || ['new', 'submit', 'me', 'review'].includes(where)) return;
-    if (page?.onPlatformChange) page.onPlatformChange('pricing'); else route({ keepScroll: true });
+    if (page?.onPlatformChange) page.onPlatformChange('pricing', { redraw: false }); else route({ keepScroll: true });
   });
   void startAnnouncements();
   // Enter the page frame while each work area loads its own data.
@@ -3231,10 +3477,22 @@ try {
   else await route({ keepScroll: true });
   await (homeArrival ?? window.ArenaEntry?.ready(root, { prepareImages: deferredMedia.prepare }));
   startPlatformRecovery();
-} catch (err) {
-  window.ArenaEntry?.fail();
-  const message = err.name === 'TimeoutError' ? '连接超时，请重试。' : err.message;
-  root.innerHTML = err.status === 429
-    ? `<main class="wrap empty-page">${languageButton()}<h1>访问较频繁</h1><p>${esc(err.message)}</p></main>`
-    : `<main class="wrap empty-page">${languageButton()}<h1>数据加载失败</h1><p>${esc(message)}</p><div class="empty-actions">${RELOAD}</div></main>`;
 }
+// Without its first data the site cannot draw anything, so this screen offers to read it again, and
+// does so by itself when the network returns.
+async function begin() {
+  try { await start(); } catch (error) {
+    window.ArenaEntry?.fail();
+    root.innerHTML = `<main class="wrap empty-page">${languageButton()}<h1>页面没有载入</h1><p role="alert">${esc(failureText(error))}</p><div class="empty-actions">${DATA ? RELOAD : '<button type="button" class="btn primary" data-start-again>重试</button>'}</div></main>`;
+    if (DATA) return;
+    const waiting = new AbortController();
+    const again = () => {
+      waiting.abort();
+      root.innerHTML = '<main class="wrap empty-page"><p class="muted" role="status">正在重新载入…</p></main>';
+      void begin();
+    };
+    $('[data-start-again]', root).addEventListener('click', again);
+    addEventListener('online', again, { signal: waiting.signal });
+  }
+}
+await begin();

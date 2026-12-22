@@ -25,6 +25,17 @@ export function backdropClick(el) {
   };
 }
 
+// Tells a screen reader, without moving focus, what just changed: the page that opened, how many results
+// a filter left, the works picked. `wait` lets typing settle, so only the last count is read out.
+let saying = 0;
+export function say(text, wait = 120) {
+  const status = $('#status');
+  if (!status) return;
+  clearTimeout(saying);
+  status.textContent = '';
+  saying = setTimeout(() => { status.textContent = text; }, wait);
+}
+
 const ICONS = {
   grid: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>',
   search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/>',

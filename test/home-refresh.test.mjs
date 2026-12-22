@@ -7,15 +7,17 @@ const app = readFileSync(new URL('../site/app.js', import.meta.url), 'utf8').rep
 const home = readFileSync(new URL('../site/home.js', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
 
 test('account checks leave mounted catalog pages intact, while identity and waiting pages still refresh', () => {
-  const source = app.slice(app.indexOf('onPlatformChange((reason) => {'), app.indexOf('\n\ntry {', app.indexOf('onPlatformChange((reason) => {')));
+  const source = app.slice(app.indexOf('const readerKey ='), app.indexOf('\n\nconst readData', app.indexOf('const readerKey =')));
   const calls = [];
   let notify;
   const state = { DATA: {}, page: { home: true, onPlatformChange: (reason) => calls.push(reason) },
     platform: { works: [], questions: [] }, catalogState: () => 'ready',
     location: { hash: '#/' }, onPlatformChange: (callback) => { notify = callback; },
-    mergePlatform: () => calls.push('merge'), refreshAccountControls: () => calls.push('account'),
+    mergePlatform: () => { if (!state.sameCatalog()) calls.push('merge'); }, refreshAccountControls: () => calls.push('account'),
+    isStaff: () => false, canDecide: () => false, refreshNotice() {}, holdFocus: () => () => {},
     route: () => calls.push('route') };
   state.mergedCatalog = { ...state.platform, state: 'ready' };
+  state.sameCatalog = () => state.mergedCatalog.works === state.platform.works;
   vm.runInNewContext(source, state);
   for (const reason of ['session', 'session-ready']) {
     calls.length = 0;
@@ -25,7 +27,7 @@ test('account checks leave mounted catalog pages intact, while identity and wait
   for (const reason of ['identity', 'activity', 'refresh', 'reconnect', 'stale']) {
     calls.length = 0;
     notify(reason);
-    assert.deepEqual(calls, ['account', 'merge', reason]);
+    assert.deepEqual(calls, ['account', reason], 'the page hears about it, and an unchanged catalog is not merged again');
   }
   state.platform.works = [];
   calls.length = 0;
