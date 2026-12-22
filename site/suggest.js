@@ -62,6 +62,7 @@ function open(input) {
     box.className = 'suggest';
     box.id = `${input.dataset.suggest}-box`;
     box.setAttribute('role', 'listbox');
+    box.tabIndex = -1; // a scrolling list would otherwise take the Tab that leaves the field
     const label = input.closest('.field')?.querySelector('.field-label')?.firstChild?.textContent;
     if (label) box.setAttribute('aria-label', label);
     box.addEventListener('mousedown', (e) => e.preventDefault());

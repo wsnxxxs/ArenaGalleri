@@ -149,7 +149,7 @@ export function bindUsageEntry(block, { modelOf = () => null, draft = {} } = {})
 
   // Says beside the text what was read and where it went, or why nothing was.
   function report(result, problem = '') {
-    const names = (list) => list.map(([, label]) => `<span>${label}</span>`).join('、');
+    const names = (list) => `<span class="names">${list.map(([, label]) => `<span>${label}</span>`).join('')}</span>`;
     status.classList.toggle('is-issue', Boolean(problem));
     if (problem) { status.innerHTML = `${icon('alert')}<span>${esc(problem)}</span>`; return; }
     const found = FIELDS.filter(([key]) => finite(result.usage[key])), missing = FIELDS.filter(([key]) => !finite(result.usage[key]));

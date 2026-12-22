@@ -129,6 +129,15 @@ export function workFieldsHtml(ctx, task, work = null, { extra = '', expanded = 
 
 const defaultTitle = (modelName, effort) => [modelName.trim(), effort.trim()].filter(Boolean).join(' · ').slice(0, 40);
 
+// Pressing a button ends the typing before it. What that shows or hides waits until the pointer is up again:
+// the button would otherwise move away from under its own click.
+let pressed = false;
+if (typeof document !== 'undefined') for (const type of ['pointerdown', 'pointerup', 'pointercancel']) document.addEventListener(type, () => { pressed = type === 'pointerdown'; }, true);
+function whenReleased(show) {
+  if (pressed) setTimeout(whenReleased, 50, show);
+  else show();
+}
+
 // Shows the "other" inputs that belong to the changed field.
 export function onWorkFieldChange(form, target) {
   const title = form.elements.title;
@@ -138,8 +147,10 @@ export function onWorkFieldChange(form, target) {
   }
   if (target.name === 'modelName') {
     const name = target.value.trim();
-    $('[data-other-model]', form).hidden = !name || Boolean(registeredModel(form, name));
-    $('[data-model-guess]', form).innerHTML = guessHtml(name, formModels(form));
+    whenReleased(() => {
+      $('[data-other-model]', form).hidden = !name || Boolean(registeredModel(form, name));
+      $('[data-model-guess]', form).innerHTML = guessHtml(name, formModels(form));
+    });
     // Refill only a vendor the uploader has not typed themselves.
     const vendor = form.elements.vendor;
     if (!vendor.value.trim() || vendor.value === vendor.dataset.guess) vendor.value = vendor.dataset.guess = name ? guessVendor(name) : '';
@@ -265,8 +276,10 @@ export function checkWorkFields(form, task, { requireComplete = true } = {}) {
   need(data.generationMode, 'generationMode', '请选择生成方式');
   need(data.humanIntervention, 'humanIntervention', '请选择人工介入程度');
   if (!title && !requireComplete) problems.push({ name: 'modelName', message: '请填写作品标题，或填写模型名称作为默认标题' });
+  // An older record may hold a longer text; only one typed here is asked to be shorter.
   for (const [name, message] of [['summary', '简介最多 200 字，请删减'], ['note', '补充说明最多 1000 字，请删减']]) {
-    if (overLimit(form.elements[name])) problems.push({ name, message, missing: false });
+    const input = form.elements[name];
+    if (overLimit(input) && input.value !== input.defaultValue) problems.push({ name, message, missing: false });
   }
   return { problems, body: {
     title,
@@ -284,7 +297,7 @@ export function checkWorkFields(form, task, { requireComplete = true } = {}) {
 // The same check for the dialogs that edit a work: { body }, or { error } after marking the fields.
 export function readWorkFields(form, task, options) {
   const { body, problems } = checkWorkFields(form, task, options);
-  const error = showProblems(form, problems);
+  const error = showProblems(form, problems, $('.form-error:not(.field-error)', form));
   return error ? { error } : { body };
 }
 

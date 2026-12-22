@@ -2050,6 +2050,9 @@ dialog.sheet.challenge-sheet { width: min(400px, calc(100% - 32px)); }
 .usage-recognize .fine .i { flex: none; width: 14px; height: 14px; margin-top: 3px; }
 .usage-recognize b { color: var(--ink); font-weight: 600; }
 .usage-recognize .fine.is-issue { color: var(--accent); }
+.usage-recognize .names > :not(:last-child)::after { content: "、"; }
+.usage-recognize .names:lang(en) { margin-left: 4px; }
+.usage-recognize .names:lang(en) > :not(:last-child)::after { content: ", "; }
 .usage-model { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 14px 0 0; }
 .usage-model .field-label { margin: 0; }
 .usage-model b { color: var(--ink); font-weight: 600; font-size: 13.5px; }

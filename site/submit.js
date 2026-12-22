@@ -245,8 +245,8 @@ export function uploadFlow(root, ctx, options) {
       ${state.notice?.file ? `<div class="notice is-stale" data-sample-notice>${icon('alert')}<p><b>原来的文件不再适用</b><span>提交格式改为</span> <span>${esc(TEMPLATE_LABELS[state.template])}</span> · <span>已移除文件</span> <span data-i18n-ignore>${esc(state.notice.file)}</span> · <span>请重新选择文件。填过的结果信息会保留。</span></p></div>` : ''}
       ${state.resumable && !state.uploading ? `<div class="notice resume-draft">${icon('clock')}<p><span>你之前上传过</span> <span data-i18n-ignore>${esc(state.resumable.sourceName)}</span> · <span>试加载保留到</span> <span data-i18n-time="${esc(state.resumable.expiresAt)}">${esc(formatTime(state.resumable.expiresAt))}</span></p><button class="btn primary sm" type="button" data-act="resume">继续试加载</button><button class="btn sm" type="button" data-act="drop-draft">丢弃</button></div>` : ''}
       ${state.restored && !state.uploading ? `<div class="notice draft-restored">${icon('check')}<p>${isText() ? '已恢复你上次没写完的内容。' : '上次填写的作品信息还在，确认试加载后会自动带出。'}</p><button class="btn sm" type="button" data-act="forget-draft">清空重写</button></div>` : ''}
-      ${pendingFull() ? `<div class="notice">${icon('clock')}<p>你已有 ${platform.me.pending} 件作品在等待核验，核验之后再上传新的作品吧。</p></div>` : picker}
       ${state.error ? `<div class="upload-error" role="alert"><p class="form-error">${esc(state.error)}</p>${state.file ? `<button class="btn sm" type="button" data-act="retry">${icon('reload')}重新上传</button>` : ''}</div>` : ''}
+      ${pendingFull() ? `<div class="notice">${icon('clock')}<p>你已有 ${platform.me.pending} 件作品在等待核验，核验之后再上传新的作品吧。</p></div>` : picker}
       ${state.uploading ? '<p class="fine">网络较慢时，上传可能需要较长时间。请保持页面打开；长时间没有进展，可取消后重试。</p>' : ''}
       ${pendingFull() ? '' : allRules}
     </div>`;
@@ -567,6 +567,7 @@ export function uploadFlow(root, ctx, options) {
     state.error = message;
     draw();
     $('[data-drop], [data-text-input]', root)?.focus({ preventScroll: true });
+    $('.upload-error', root)?.scrollIntoView({ block: 'nearest' });
   }
   function pickFiles(fileList) {
     if (!fileList?.length) return;
