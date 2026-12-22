@@ -66,6 +66,9 @@ function matchScore(query, value, keys = '') {
 // Whether every word of a search appears in the text; an empty search matches everything.
 export const textMatches = (query, text) => !compact(query) || matchScore(query, text) !== null;
 
+// Whether a text is nothing but one of these names, however it is spaced, cased or punctuated.
+export const sameName = (text, ...names) => names.some((name) => compact(name) === compact(text));
+
 // Match literal redirects before treating punctuation as interchangeable in names.
 export function exactModel(name, items) {
   const literal = text => text.normalize('NFKC').trim().toLowerCase();
