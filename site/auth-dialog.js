@@ -22,8 +22,9 @@ export function openAuthDialog({ title, body, className = '', onClose }) {
   panel.setAttribute('aria-labelledby', titleId);
   panel.tabIndex = -1;
   const content = `<div class="sheet-in">
-    <header class="sheet-head"><h2 id="${titleId}">${esc(title)}</h2><div class="sheet-head-tools">${languageButton()}<button class="icon-btn" type="button" data-sheet-close aria-label="关闭">${icon('close')}</button></div></header>
+    <header class="sheet-head"><h2 id="${titleId}">${esc(title)}</h2><button class="icon-btn" type="button" data-sheet-close aria-label="关闭">${icon('close')}</button></header>
     <div class="sheet-body">${body}</div>
+    ${languageButton()}
   </div>`;
   panel.innerHTML = panel.classList.contains('auth-entry')
     ? `${authMascot}<div class="auth-entry-scroll">${authBrand}${content}</div>` : content;
@@ -41,7 +42,8 @@ export function openAuthDialog({ title, body, className = '', onClose }) {
     overlay.remove();
     background.forEach(({ el, inert }) => { el.inert = inert; });
     panel.dispatchEvent(new Event('close'));
-    if (returnFocus?.isConnected) returnFocus.focus();
+    // Signing in redraws the page: without its opener the focus goes to the account control.
+    ((returnFocus?.isConnected && returnFocus !== document.body ? returnFocus : null) ?? $('[data-account] :is(a, button)'))?.focus({ preventScroll: true });
     onClose?.();
   };
   const fromBackdrop = backdropClick(overlay);

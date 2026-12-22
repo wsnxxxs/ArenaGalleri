@@ -68,6 +68,7 @@ let sessionConnection = null;
 let activityConnection = null;
 let legacy = false;
 let accountGeneration = 0;
+let sessionLost = false;
 export const accountVersion = () => accountGeneration;
 let activityGeneration = 0;
 let activityNeedsRefresh = true;
@@ -220,6 +221,10 @@ function loadSession(request, catalogConnection, refreshActivity = false) {
       if (generation !== accountGeneration || sessionConnection !== task) return false;
       if (!compatibleBuild(frontendBuildInfo, data) || !Object.hasOwn(data, 'user')
         || (data.user !== null && !data.user?.id)) throw new Error('Invalid platform response');
+      // The session ran out behind an open sheet: it keeps what was typed, its next save asks to sign in
+      // again, and closing it checks the account once more.
+      sessionLost = !data.user && Boolean(platform.user) && [...sheets].some((sheet) => sheet.accountBound);
+      if (sessionLost) return true;
       const identityChanged = (data.user?.id ?? null) !== (platform.user?.id ?? null) || data.user?.role !== platform.user?.role || levelKey(data.user) !== levelKey(platform.user);
       acceptUser(data.user);
       acceptMe(data);
@@ -358,6 +363,12 @@ export async function api(path, { method = 'GET', body, signal } = {}) {
   }
   if (!response.ok) {
     if (response.status === 401 && platform.user && generation === accountGeneration) {
+      // The session ran out under something this person was doing: they sign in over the page and the
+      // request goes out again, so nothing they typed or chose is lost.
+      if (method !== 'GET' && !path.startsWith('auth/')) {
+        if (await signInAgain()) return api(path, { method, body, signal });
+        throw new ApiError(401, '登录已过期，重新登录后继续，内容已保留。', data.code);
+      }
       acceptUser(null);
       sessionConnection = null;
       platform.sessionConnecting = false;
@@ -370,7 +381,11 @@ export async function api(path, { method = 'GET', body, signal } = {}) {
     throw new ApiError(response.status, data.error ?? `请求失败（${response.status}）`, data.code,
       Number(data.retryAfter ?? response.headers.get('Retry-After')) || 0, data);
   }
-  if (['auth/login', 'auth/register', 'auth/logout'].includes(path)) {
+  if (['auth/login', 'auth/register'].includes(path) && signingIn && data.user?.id === platform.user?.id) {
+    // The same account again: its pages, sheets and counters stay as they are.
+    sessionConnection = null;
+    platform.sessionConnecting = false;
+  } else if (['auth/login', 'auth/register', 'auth/logout'].includes(path)) {
     clearPrivate();
     platform.user = data.user ?? null;
     platform.sessionReady = false;
@@ -390,6 +405,16 @@ export async function api(path, { method = 'GET', body, signal } = {}) {
         || /^admin\/works\/[^/]+\/[^/]+\/(?:meta|face-settings)$/.test(path) ? 'work' : null;
   return resolveApiMedia(data, endpoint);
 }
+
+// Resolves whether the account that was signed in is signed in again. Requests that failed together share one panel.
+let signingIn = null;
+const signInAgain = () => (signingIn ??= (async () => {
+  const { id, name } = platform.user, waiting = [...sheets];
+  waiting.forEach((sheet) => sheet.pause());
+  const user = await openAuth({ reason: '登录已过期，重新登录后继续，内容已保留。', name });
+  waiting.forEach((sheet) => sheet.resume());
+  return user?.id === id;
+})().finally(() => { signingIn = null; }));
 
 // The last answer to each read a page makes on arrival, per account: going back to the page draws
 // it at once, and the page refreshes it behind the scenes.
@@ -452,7 +477,7 @@ export async function apiRemembered(path, options) {
 let sessionCheckedAt = 0;
 let sessionChecking = false;
 async function checkSession() {
-  if (!recoveryStarted || platform.mismatch || sessionChecking || Date.now() - sessionCheckedAt < 5000) return;
+  if (!recoveryStarted || platform.mismatch || sessionChecking || !sessionLost && Date.now() - sessionCheckedAt < 5000) return;
   sessionCheckedAt = Date.now();
   sessionChecking = true;
   try {
@@ -547,36 +572,124 @@ export const reviewVerdict = (moderation, label = '审核意见') => `<div class
 export const reviewCount = () => (platform.review?.unverified ?? 0) + (platform.review?.questions ?? 0) + (platform.review?.content ?? 0);
 
 // ---- toast and dialogs ------------------------------------------------------------------
-let toastTimer = 0;
-export function toast(message) {
-  let el = $('#toast');
-  if (!el) {
-    el = document.createElement('div');
-    el.id = 'toast';
-    el.className = 'toast';
-    el.setAttribute('role', 'status');
-    el.setAttribute('aria-live', 'polite');
-    document.body.append(el);
-  }
-  el.textContent = message;
-  el.classList.add('show');
+// One message at a time. It is a popover, so it stays readable over an open sheet, and it moves into
+// that sheet, because everything outside a modal dialog is inert. The time it shows follows the length
+// of the text and waits while the pointer or the focus is on it.
+let toastEl = null, toastTimer = 0, toastReturn = null;
+const hideToastIn = (ms) => { clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, ms); };
+function hideToast() {
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), 3200);
+  if (toastEl.contains(document.activeElement)) toastReturn?.focus({ preventScroll: true });
+  toastEl.classList.remove('show');
+  toastTimer = setTimeout(() => toastEl.replaceChildren(), 500);
+}
+function raiseToast() {
+  if (!toastEl?.classList.contains('show')) return;
+  const host = $$('dialog:modal').at(-1) ?? document.body;
+  if (toastEl.parentElement === host) return;
+  host.append(toastEl);
+  toastEl.showPopover?.();
+}
+function toastElement() {
+  if (toastEl) return toastEl;
+  toastEl = document.createElement('div');
+  toastEl.id = 'toast';
+  toastEl.className = 'toast';
+  toastEl.popover = 'manual';
+  toastEl.addEventListener('pointerenter', () => clearTimeout(toastTimer));
+  toastEl.addEventListener('pointerleave', () => hideToastIn(1600));
+  toastEl.addEventListener('focusin', (e) => { clearTimeout(toastTimer); toastReturn = e.relatedTarget ?? toastReturn; });
+  toastEl.addEventListener('focusout', () => hideToastIn(1600));
+  return toastEl;
+}
+// error: read out at once, and shown longer. action and onAction add one button, such as 撤销.
+export function toast(message, { error = false, action = '', onAction } = {}) {
+  const el = toastElement();
+  el.setAttribute('role', error ? 'alert' : 'status');
+  el.classList.add('show');
+  // In place before the text arrives, so a screen reader notices the change.
+  raiseToast();
+  el.innerHTML = `<span>${esc(message)}</span>${action ? `<button type="button">${esc(action)}</button>` : ''}`;
+  $('button', el)?.addEventListener('click', () => { hideToast(); onAction(); });
+  hideToastIn(Math.min(10000, (action ? 7000 : error ? 4500 : 3200) + Math.max(0, [...String(message)].length - 18) * 80));
 }
 
+// The on-screen keyboard covers the lower part of the layout; an open sheet keeps to what is left.
+function fitKeyboard(dialog) {
+  const view = globalThis.visualViewport;
+  if (!view) return () => {};
+  const fit = () => {
+    const covered = innerHeight - view.height > 120;
+    dialog.toggleAttribute('data-keyboard', covered);
+    dialog.style.setProperty('--sheet-top', `${view.offsetTop}px`);
+    dialog.style.setProperty('--sheet-room', `${view.height}px`);
+    if (covered && dialog.contains(document.activeElement)) document.activeElement.scrollIntoView({ block: 'nearest' });
+  };
+  view.addEventListener('resize', fit);
+  return () => view.removeEventListener('resize', fit);
+}
+
+// Where the focus goes when a sheet opens: what it marks, else the first text field in sight, else 取消 of a
+// confirmation, else its title. Never a control that a stray Enter would set off. A touch screen skips the
+// fields, so the keyboard does not cover the sheet before it is read.
+function focusSheet(dialog) {
+  const body = $('.sheet-body', dialog);
+  const field = matchMedia('(pointer: coarse)').matches ? null
+    : $$('input:not([type="checkbox"], [type="radio"], [type="file"]), textarea', body).find((el) => !el.disabled && !el.readOnly && el.offsetParent);
+  const inSight = field && field.getBoundingClientRect().bottom <= body.getBoundingClientRect().bottom;
+  ($('[data-autofocus]', dialog) ?? (inSight ? field : null)
+    ?? (dialog.classList.contains('confirm-sheet') ? $('.sheet-actions [data-sheet-close]', dialog) : null)
+    ?? $('.sheet-head h2', dialog)).focus({ preventScroll: true });
+}
+
+// The control now standing where el was before a redraw: the same tag with the same data attributes.
+export function sameControl(el, root = document) {
+  if (!el || el.isConnected && root.contains(el)) return el;
+  const keys = [...el.attributes].filter(({ name }) => name.startsWith('data-')).map(({ name, value }) => `[${name}="${CSS.escape(value)}"]`);
+  return keys.length ? $(el.localName + keys.join(''), root) : null;
+}
+
+let sheetCount = 0;
+const sheets = new Set();
 // confirmClose: for sheets that hold edits; returns what would be lost, and Esc, the backdrop
 // and × then ask before closing. close() itself never asks; it is for saves and decisions.
 export function openDialog({ title, body, className = '', accountBound = false, onClose, confirmClose }) {
+  const returnFocus = document.activeElement;
   const dialog = document.createElement('dialog');
+  const titleId = `sheet-title-${++sheetCount}`;
   dialog.className = `sheet ${className}`;
+  dialog.setAttribute('aria-labelledby', titleId);
+  // The language switch comes last in the reading order; the style sheet draws it beside ×.
   dialog.innerHTML = `<div class="sheet-in">
-    <header class="sheet-head"><h2>${esc(title)}</h2><div class="sheet-head-tools">${languageButton()}<button class="icon-btn" type="button" data-sheet-close aria-label="关闭">${icon('close')}</button></div></header>
+    <header class="sheet-head"><h2 id="${titleId}" tabindex="-1">${esc(title)}</h2><button class="icon-btn" type="button" data-sheet-close aria-label="关闭">${icon('close')}</button></header>
     <div class="sheet-body">${body}</div>
+    ${languageButton()}
   </div>`;
   document.body.append(dialog);
-  const close = () => { if (dialog.open) dialog.close(); };
   const owner = accountVersion();
+  const unfit = fitKeyboard(dialog);
+  let paused = false, pausedFocus = null;
+  const settle = () => {
+    sheets.delete(sheet);
+    unsubscribe?.();
+    unfit();
+    dialog.remove();
+    raiseToast();
+    // The browser returns the focus to the opener; one that was redrawn meanwhile hands it to its successor.
+    if (document.activeElement === document.body) sameControl(returnFocus)?.focus({ preventScroll: true });
+    onClose?.();
+    if (sessionLost && !sheets.size) void checkSession();
+  };
+  const show = () => { dialog.showModal(); raiseToast(); };
+  const close = () => { if (dialog.open) dialog.close(); else if (paused) { paused = false; settle(); } };
   const unsubscribe = accountBound ? onPlatformChange(() => { if (owner !== accountVersion()) close(); }) : null;
+  // Signing in again happens below the top layer (auth-dialog.js), so the sheet steps aside for it.
+  const sheet = {
+    accountBound,
+    pause() { if (dialog.open) { paused = true; pausedFocus = document.activeElement; dialog.close(); } },
+    resume() { if (paused) { paused = false; show(); pausedFocus?.focus({ preventScroll: true }); } },
+  };
+  sheets.add(sheet);
   let asking = null;
   // Resolves whether the sheet closed.
   const requestClose = () => asking ?? (asking = (async () => {
@@ -586,12 +699,20 @@ export function openDialog({ title, body, className = '', accountBound = false, 
     if (leave) close();
     return leave;
   })());
-  dialog.addEventListener('close', () => { unsubscribe?.(); dialog.remove(); onClose?.(); });
+  dialog.addEventListener('close', () => { if (!paused) settle(); });
   if (confirmClose) dialog.addEventListener('cancel', (e) => { e.preventDefault(); void requestClose(); });
   const fromBackdrop = backdropClick(dialog);
   dialog.addEventListener('click', (e) => { if (fromBackdrop(e) || e.target.closest('[data-sheet-close]')) void requestClose(); });
-  dialog.showModal();
+  show();
+  focusSheet(dialog);
   return { el: dialog, close, requestClose, setTitle: (text) => { $('.sheet-head h2', dialog).textContent = text; } };
+}
+
+// confirmClose for a sheet with a form: message once a field no longer holds what it opened with.
+export function unsaved(form, message) {
+  const read = () => JSON.stringify([...form.elements].filter((el) => el.name).map((el) => (/^(checkbox|radio)$/.test(el.type) ? el.checked : el.value)));
+  const opened = read();
+  return () => (read() === opened ? '' : message);
 }
 
 export function confirmDialog({ title, message, confirm = '确认', danger = false, accountBound = false }) {
@@ -705,7 +826,7 @@ export function openBindEmail({ change = false, reason = '' } = {}) {
       className: 'auth-sheet code-sheet',
       onClose: () => resolve(bound),
       body: `<form class="auth-form" novalidate>
-        <p class="sheet-text"><span>${esc(reason || (change ? '验证新邮箱后，原邮箱自动解除绑定。' : '邮箱用于找回密码与账号安全验证。'))}</span><span>验证码 10 分钟内有效。</span></p>
+        <p class="sheet-text"><span>${esc(reason || (change ? '验证新邮箱后，原邮箱自动解除绑定。' : '邮箱用于找回密码与账号安全验证。'))}</span><span class="en-gap">验证码 10 分钟内有效。</span></p>
         ${EMAIL_FIELD}
         <div class="auth-turnstile" hidden></div>
         <p class="auth-turnstile-status" role="status"></p>
@@ -811,7 +932,15 @@ function openReset(account = '') {
   });
 }
 
-export function openAuth({ mode = 'login', reason = '' } = {}) {
+// Resolves as soon as the account's own data is here (or could not be read); the public catalog, a much
+// larger read, follows behind the page.
+const accountKnown = () => new Promise((resolve) => {
+  const settled = () => platform.sessionReady || !platform.sessionConnecting;
+  if (settled()) return resolve();
+  const stop = onPlatformChange(() => { if (settled()) { stop(); resolve(); } });
+});
+// name: the account that has to sign in again, already filled in.
+export function openAuth({ mode = 'login', reason = '', name = '' } = {}) {
   return new Promise((resolve) => {
     let user = null;
     let widget = null;
@@ -829,7 +958,7 @@ export function openAuth({ mode = 'login', reason = '' } = {}) {
       onClose: () => { clearWidget(); resolve(user); },
       body: `<form id="auth-form" class="auth-form" autocomplete="on" novalidate>
         ${reason ? `<p class="auth-reason">${esc(reason)}</p>` : ''}
-        <label class="field" for="auth-username"><span class="field-label">用户名</span><input id="auth-username" class="input" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="24" required></label>
+        <label class="field" for="auth-username"><span class="field-label">用户名</span><input id="auth-username" class="input" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="24" required value="${esc(name)}"></label>
         <div class="field auth-password-field"><label class="field-label" for="auth-password">密码</label><input id="auth-password" class="input" name="password" type="password" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}" maxlength="128" required><button class="auth-forgot" type="button" data-forgot>忘记密码？</button></div>
         <div data-register hidden>${EMAIL_FIELD}</div>
         <div class="auth-turnstile" hidden></div>
@@ -912,6 +1041,11 @@ export function openAuth({ mode = 'login', reason = '' } = {}) {
       const submit = $('[type="submit"]', form);
       if (submit.disabled) return;
       const switchButton = $('[data-switch]', form);
+      const label = submit.textContent;
+      let problem = form.password;
+      const missing = (field, message) => { problem = field; return new Error(message); };
+      $('.form-error', form).textContent = '';
+      submit.textContent = mode === 'login' ? '正在登录…' : '正在注册…';
       submit.disabled = true;
       switchButton.disabled = true;
       forgot.disabled = true;
@@ -920,31 +1054,39 @@ export function openAuth({ mode = 'login', reason = '' } = {}) {
         const body = { name: form.username.value, password: form.password.value };
         if (mode === 'register') {
           Object.assign(body, { email: form.email.value.trim(), code: form.code.value.trim() });
-          if (!body.email) throw new Error('请填写邮箱，注册需要绑定邮箱。');
-          if (!body.code) throw new Error('请先发送并填写邮箱验证码。');
+          if (!body.email) throw missing(form.email, '请填写邮箱，注册需要绑定邮箱。');
+          if (!body.code) throw missing(form.code, '请先发送并填写邮箱验证码。');
         } else {
           const mounted = await (widgetTask ?? prepareWidget());
           if (mounted && !mounted.token) throw new Error('请先完成人机验证。');
           body.turnstileToken = mounted?.token ?? '';
           loginSent = true;
         }
-        const result = await api(`auth/${mode}`, { method: 'POST', body });
-        user = result.user;
-        platform.user = { ...user, emailBound: Boolean(user.email) };
-        await refreshPlatform('session');
+        const expired = signingIn && platform.user?.id;
+        user = (await api(`auth/${mode}`, { method: 'POST', body })).user;
+        if (user.id === expired) void loadSession(requestSession(), Promise.resolve(true));
+        else {
+          platform.user = { ...user, emailBound: Boolean(user.email) };
+          void refreshPlatform('session');
+          await accountKnown();
+          toast(mode === 'register' ? `账号已创建，欢迎你，${user.nickname || user.name}`
+            : needsEmail() ? '欢迎回来。账号还未绑定邮箱，上传和发起题目前需要先绑定' : `欢迎回来，${user.nickname || user.name}`);
+        }
         sheet.close();
-        toast(mode === 'register' ? `账号已创建，欢迎你，${user.nickname || user.name}`
-          : needsEmail() ? '欢迎回来。账号还未绑定邮箱，上传和发起题目前需要先绑定' : `欢迎回来，${user.nickname || user.name}`);
       } catch (error) {
         $('.form-error', form).textContent = error.message;
         submit.disabled = false;
+        submit.textContent = label;
         switchButton.disabled = false;
         forgot.disabled = false;
+        // A mistyped password is the usual reason: type it again straight away.
+        problem.focus();
+        problem.select();
       } finally {
         if (loginSent) widget?.reset();
       }
     });
-    setTimeout(() => { if (sheet.el.isConnected) form.username.focus(); });
+    setTimeout(() => { if (sheet.el.isConnected) (name ? form.password : form.username).focus(); });
   });
 }
 
@@ -964,7 +1106,7 @@ async function logout() {
     await api('auth/logout', { method: 'POST' });
     await refreshPlatform('session');
     toast('已退出登录');
-  } catch (error) { toast(error.message); }
+  } catch (error) { toast(error.message, { error: true }); }
 }
 
 // A library avatar when the server names one it lists; otherwise the name's first letter.
@@ -986,10 +1128,10 @@ export function accountControl(current = false) {
   const profileHref = globalThis.SAME_PROMPT_CONFIG?.guidedVoting === true && user?.id ? `#/u/${encodeURIComponent(user.id)}` : '#/me';
   if (user) return `<div class="account" data-account${current ? ' data-current' : ''}>
     <a class="account-btn signed-in" href="${profileHref}"${current ? ' aria-current="page"' : ''} aria-label="${esc(name)} · 个人中心" title="${esc(name)} · 个人中心"><span class="avatar" aria-hidden="true">${avatarFace(user.avatar, name)}</span><span class="account-name" data-i18n-ignore>${esc(name)}</span></a>
-    <button class="icon-btn account-navigation" data-menu aria-haspopup="true" aria-expanded="false" aria-label="打开导航菜单" title="打开导航菜单">${icon('menu')}</button>
+    <button class="icon-btn account-navigation" data-menu aria-expanded="false" aria-label="打开导航菜单" title="打开导航菜单">${icon('menu')}</button>
   </div>`;
   return `<div class="account" data-account>
-    <button class="account-btn is-guest" data-menu aria-haspopup="true" aria-expanded="false" aria-label="登录与菜单" title="登录与菜单">
+    <button class="account-btn is-guest" data-menu aria-expanded="false" aria-label="登录与菜单" title="登录与菜单">
       <span class="account-icon-user" aria-hidden="true">${icon('user')}</span>
       <span class="account-icon-menu" aria-hidden="true">${icon('menu')}</span>
       <span class="account-name">账户</span>
@@ -1001,29 +1143,33 @@ export function accountControl(current = false) {
 function menuHtml() {
   const user = platform.user;
   const nav = `<nav class="menu-nav" aria-label="平台">
-    <a href="#/questions" role="menuitem">${icon('grid')}题库</a>
-    <a href="#/arena" role="menuitem">${icon('blind')}盲评</a>
-    <a href="#/leaderboard" role="menuitem">${icon('rank')}排行榜</a>
-    <a href="#/new" role="menuitem">${icon('plus')}发起题目</a>
+    <a href="#/questions">${icon('grid')}题库</a>
+    <a href="#/arena">${icon('blind')}盲评</a>
+    <a href="#/leaderboard">${icon('rank')}排行榜</a>
+    <a href="#/new">${icon('plus')}发起题目</a>
   </nav>`;
   if (!user) {
-    return `${nav}<div class="menu-group"><button role="menuitem" data-auth="login">${icon('user')}登录</button><button role="menuitem" data-auth="register">${icon('plus')}注册账号</button></div>`;
+    return `${nav}<div class="menu-group"><button data-auth="login">${icon('user')}登录</button><button data-auth="register">${icon('plus')}注册账号</button></div>`;
   }
   const name = user.nickname || user.name;
   const profileHref = globalThis.SAME_PROMPT_CONFIG?.guidedVoting === true && user.id ? `#/u/${encodeURIComponent(user.id)}` : '#/me';
   return `${nav}<div class="menu-user"><span class="avatar" aria-hidden="true">${avatarFace(user.avatar, name)}</span><span><b data-i18n-ignore>${esc(name)}</b><small><span class="sr">等级 ${levelOf(user)}</span>${levelBadge(levelOf(user))} · <span>已评 ${platform.me?.votes ?? 0} 组</span></small></span></div>
     <div class="menu-group">
-      <a href="${profileHref}" role="menuitem">${icon('user')}个人中心</a>
-      ${levelOf(user) === 0 ? `<a href="#/exam" role="menuitem">${icon('check')}资格考试<small class="menu-hint">${platform.qualification ? `进行中 ${platform.qualification.activeAnswered}/${platform.qualification.questionCount}` : '→ Lv1'}</small></a>` : ''}
-      ${isStaff(user) ? `<a href="#/review" role="menuitem">${icon('shield')}审核${reviewCount() ? `<span class="count">${reviewCount()}</span>` : ''}</a>` : ''}
-      <button role="menuitem" data-logout>${icon('logout')}退出登录</button>
+      <a href="${profileHref}">${icon('user')}个人中心</a>
+      ${levelOf(user) === 0 ? `<a href="#/exam">${icon('check')}资格考试<small class="menu-hint">${platform.qualification ? `进行中 ${platform.qualification.activeAnswered}/${platform.qualification.questionCount}` : '→ Lv1'}</small></a>` : ''}
+      ${isStaff(user) ? `<a href="#/review">${icon('shield')}审核${reviewCount() ? `<span class="count">${reviewCount()}</span>` : ''}</a>` : ''}
+      <button data-logout>${icon('logout')}退出登录</button>
     </div>`;
 }
 
 const expandedMenu = '[data-menu][aria-expanded="true"], [data-react-add][aria-expanded="true"]';
-function closeMenus() {
+// The account menu and the sticker picker are plain disclosures: Tab walks through them, Esc and tabbing out
+// close them. refocus: the control that opened it takes the focus back.
+function closeMenus(refocus = false) {
+  const trigger = $(expandedMenu);
   $$('.menu').forEach((menu) => menu.remove());
-  $$(expandedMenu).forEach((b) => b.setAttribute('aria-expanded', 'false'));
+  trigger?.setAttribute('aria-expanded', 'false');
+  if (refocus) trigger?.focus({ preventScroll: true });
 }
 
 export function refreshAccountControls() {
@@ -1044,12 +1190,17 @@ export function reactionBar(key, { locked = false } = {}) {
     return `<button class="react" type="button" data-react="${emoji}" data-key="${esc(key)}" aria-pressed="${own}" aria-label="${name} ${counts[emoji]}" ${locked ? 'disabled' : ''} title="${locked ? '存疑作品不能再互动' : own ? `撤回「${name}」` : `也贴一个「${name}」`}">${sticker(emoji)}<span class="n">${counts[emoji]}</span></button>`;
   }).join('');
   if (locked && !pills) return '';
-  return `<div class="reactions" data-reactions="${esc(key)}" data-locked="${locked ? 1 : 0}">${pills}${locked ? '' : `<button class="react-add" type="button" data-react-add aria-haspopup="menu" aria-expanded="false" data-key="${esc(key)}" aria-label="贴表情" title="贴表情">${icon('smile')}</button>`}</div>`;
+  return `<div class="reactions" data-reactions="${esc(key)}" data-locked="${locked ? 1 : 0}">${pills}${locked ? '' : `<button class="react-add" type="button" data-react-add aria-expanded="false" data-key="${esc(key)}" aria-label="贴表情" title="贴表情">${icon('smile')}</button>`}</div>`;
 }
 
 function redrawReactions(key) {
   $$('[data-reactions]').filter((el) => el.dataset.reactions === key).forEach((el) => {
+    // The control in use is drawn anew; the same one, or the add button once its pill is gone, keeps the focus.
+    const parent = el.parentElement, emoji = el.contains(document.activeElement) ? document.activeElement.dataset.react ?? '' : null;
     el.outerHTML = reactionBar(key, { locked: el.dataset.locked === '1' }) || '<div class="reactions" hidden></div>';
+    if (emoji === null) return;
+    const bar = $$('[data-reactions]', parent).find((item) => item.dataset.reactions === key);
+    (bar && (emoji && $(`[data-react="${CSS.escape(emoji)}"]`, bar) || $('[data-react-add]', bar)))?.focus({ preventScroll: true });
   });
 }
 
@@ -1066,7 +1217,7 @@ async function toggleReaction(key, emoji) {
     redrawReactions(key);
     if (added) celebrate(key, emoji);
   } catch (error) {
-    toast(error.message);
+    toast(error.message, { error: true });
   }
 }
 
@@ -1098,8 +1249,9 @@ function openPicker(button) {
   const mine = new Set(platform.reactions.mine[key] ?? []);
   const picker = document.createElement('div');
   picker.className = 'menu react-picker';
-  picker.setAttribute('role', 'menu');
-  picker.innerHTML = emojis.map((emoji) => `<button type="button" role="menuitem" data-react="${emoji}" data-key="${esc(key)}" aria-pressed="${mine.has(emoji)}" aria-label="${stickerName(emoji)}" title="${stickerName(emoji)}">${sticker(emoji)}</button>`).join('');
+  picker.setAttribute('role', 'group');
+  picker.setAttribute('aria-label', '贴表情');
+  picker.innerHTML = emojis.map((emoji) => `<button type="button" data-react="${emoji}" data-key="${esc(key)}" aria-pressed="${mine.has(emoji)}" aria-label="${stickerName(emoji)}" title="${stickerName(emoji)}">${sticker(emoji)}</button>`).join('');
   document.body.append(picker);
   const box = button.getBoundingClientRect();
   const width = picker.offsetWidth;
@@ -1117,7 +1269,6 @@ document.addEventListener('click', (e) => {
     if (open) return;
     const menu = document.createElement('div');
     menu.className = 'menu account-menu';
-    menu.setAttribute('role', 'menu');
     menu.innerHTML = menuHtml();
     trigger.closest('[data-account]').append(menu);
     trigger.setAttribute('aria-expanded', 'true');
@@ -1125,7 +1276,7 @@ document.addEventListener('click', (e) => {
   }
   const auth = e.target.closest('[data-auth]');
   // A sign-in button inside a modal sheet closes it first; the page behind a modal dialog is inert.
-  if (auth) { closeMenus(); auth.closest('dialog[open]')?.close(); openAuth({ mode: auth.dataset.auth }); return; }
+  if (auth) { closeMenus(Boolean(auth.closest('.menu'))); auth.closest('dialog[open]')?.close(); openAuth({ mode: auth.dataset.auth }); return; }
   if (e.target.closest('[data-bind-email]')) { closeMenus(); openBindEmail(); return; }
   // Signed out, the personal center has nothing to show yet: sign in first, then open it.
   if (!platform.user && platform.available && e.target.closest('a[href="#/me"]')) {
@@ -1138,16 +1289,25 @@ document.addEventListener('click', (e) => {
   const add = e.target.closest('[data-react-add]');
   if (add) { openPicker(add); return; }
   const react = e.target.closest('[data-react]');
-  if (react && !react.disabled) { closeMenus(); toggleReaction(react.dataset.key, react.dataset.react); return; }
+  if (react && !react.disabled) { closeMenus(Boolean(react.closest('.menu'))); toggleReaction(react.dataset.key, react.dataset.react); return; }
   if (!e.target.closest('.menu')) closeMenus();
   else if (e.target.closest('.menu a')) closeMenus();
 });
 document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || !$('.menu')) return;
-  const trigger = $(expandedMenu);
-  closeMenus();
-  trigger?.focus({ preventScroll: true });
-  e.preventDefault();
-  e.stopPropagation();
+  const menu = $('.menu');
+  if (!menu) return;
+  if (e.key === 'Escape') {
+    closeMenus(true);
+    e.preventDefault();
+    e.stopPropagation();
+  } else if (e.key === 'Tab' && menu.matches('.react-picker') && e.target === (e.shiftKey ? menu.firstElementChild : menu.lastElementChild)) {
+    // The picker is drawn at the end of the page: leaving it goes on from the button that opened it.
+    closeMenus(true);
+    if (e.shiftKey) e.preventDefault();
+  }
 }, true);
-addEventListener('hashchange', closeMenus);
+document.addEventListener('focusout', (e) => {
+  const to = e.relatedTarget;
+  if (to && $('.menu') && !to.closest('.menu') && !to.matches(expandedMenu)) closeMenus();
+});
+addEventListener('hashchange', () => closeMenus());
