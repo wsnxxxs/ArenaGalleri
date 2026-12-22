@@ -2,15 +2,16 @@ import { setPageTitle } from './i18n.js';
 import { routeParts } from './route-path.js';
 // Leaderboard: the full page (#/leaderboard[/<category>|/<task>][/<domain>], or #/leaderboard/<domain>)
 // and the panel on each task page.
-import { $, brandMark, esc, formatDate, formatTime, icon, pad, store, vendorLine } from './ui.js';
-import { api, apiRemembered, arenaScope, isStaff, levelOf, platform, pricingInfo, recall } from './platform.js';
+import { $, $$, brandMark, esc, formatDate, formatTime, icon, pad, store, vendorLine } from './ui.js';
+import { ago, boardSkeleton, modelName, nextSort, ordered, redraw, sortHead } from './board-tools.js';
+import { api, apiRemembered, arenaScope, isStaff, levelOf, platform, pricingInfo, recall, toast } from './platform.js';
 import { axesOf, chartedDimensions, compactRadar, scaleFor, THIN_ANSWERS } from './dimensions.js';
 import { curatedInfo, curatedKnown } from './curated.js';
 import { CATEGORIES, benchmarkTask, categoryLabel, categoryOf, domainsIn, domainList, domainsOf, tracksOf, votedTask } from './categories.js';
-import { BACKEND_TIERS, backendTierMeta, mountBackendBoard } from './backend-board.js';
+import { BACKEND_TIERS, backendPath, backendTierMeta, mountBackendBoard } from './backend-board.js';
 import { textMatches } from './match.js';
 import { chartOpen, costShown, formatMoney, formatMultiple, frontier, groupCosts } from './usage.js';
-import { costTable, frontierSteps, plottable, scatter } from './cost-chart.js';
+import { bindChart, costTable, frontierSteps, plottable, scatter } from './cost-chart.js';
 
 const UNITS = { config: '按配置', model: '按模型' };
 // A domain board below either line is shown, but flagged as too thin to rank on.
@@ -23,12 +24,34 @@ export function visibleBoardEntries(data, showSmallSamples = false) {
   return { rows: data.rows.filter(visible), unranked: [] };
 }
 
+// Where a board is read from, and the unit it opens in. The guided trial build previews the next scoring;
+// curated boards keep the current one. Only the board without task, category or domain is the composite
+// (contract: contracts/leaderboard-v3.md): it opens by model, the others by configuration, each remembered
+// on its own. A board once seen as v3 starts that way next time, so the switch day costs one extra read.
+const guidedBuild = () => globalThis.SAME_PROMPT_CONFIG?.guidedVoting === true;
+const isOverall = (scope) => !scope.task && !scope.category && !scope.domain && !scope.curated;
+const startsV3 = (scope) => !scope.curated && (guidedBuild() || store.get('board-scoring') === '3');
+const unitKey = (scope, v3) => v3 ? `board-unit-${isOverall(scope) ? 'overall' : 'scoped'}` : 'board-unit';
+const defaultUnit = (scope, v3) => v3 && isOverall(scope) ? 'model' : 'config';
+const isUnit = (unit) => unit === 'model' || unit === 'config';
+const unitOf = (scope, v3) => {
+  const saved = store.get(unitKey(scope, v3));
+  return isUnit(saved) ? saved : defaultUnit(scope, v3);
+};
+function boardPath(scope, by, filters = {}) {
+  const params = new URLSearchParams({ by, ...(scope.curated ? { audience: 'curated', ...(scope.sectionId ? { sectionId: scope.sectionId } : {}) } : scope.task ? { task: scope.task.id } : { ...(scope.category ? { category: scope.category } : {}), ...(scope.domain ? { domain: scope.domain } : {}) }) });
+  for (const [field, value] of Object.entries(filters)) if (value) params.set(field, value);
+  return `leaderboard${guidedBuild() && !scope.curated ? '/next' : ''}?${params}`;
+}
+
+// The next read waits for the shared snapshot's deadline, and at least a minute: a deadline already past
+// (a late calculation, a fast clock) must not turn the board into a live feed.
 export function watchBoardRefresh(reload) {
   let pending = false, stopped = false, timer, nextAt;
   const schedule = (data) => {
     if (stopped) return;
     const next = Date.parse(data?.nextUpdateAt);
-    nextAt = Number.isFinite(next) ? Math.max(Date.now() + 1000, next) : Date.now() + 10 * 60_000;
+    nextAt = Number.isFinite(next) ? Math.max(Date.now() + 60_000, next) : Date.now() + 10 * 60_000;
     clearTimeout(timer);
     timer = setTimeout(refresh, nextAt - Date.now());
   };
@@ -65,19 +88,19 @@ function v3Notes(s) {
   const labels = weights.map(([name]) => categoryLabel(name)).join('、');
   // A single-question board has no question threshold and no question-to-question spread (both 0).
   const single = !s.minimumTasks;
-  return `<div><dt>区间</dt><dd>名次下的小字是 ${percent(level ?? 0.95)}% 的名次范围，只有一个可能名次时不写。${single ? '分数后的 ± 是投票随机性的范围，单题榜不加换题的波动。' : `分数后的 ± 同时算了投票的随机性和换题的波动（换题按 ${s.taskSpread} 分估计），悬停分数可看两部分各有多大。`}横条颜色越接近朱红，在本榜的位置越高；比较少于 ${platform.site?.limits?.provisionalGames ?? 30} 次的标为「暂定」。</dd></div>
+  return `<div><dt>区间</dt><dd>名次下的小字是 ${percent(level ?? 0.95)}% 的名次范围，只有一个可能名次时不写。${single ? '分数后的 ± 是投票随机性的范围，单题榜不加换题的波动。' : `分数后的 ± 同时算了投票的随机性和换题的波动（换题按 ${s.taskSpread} 分估计），悬停分数可看两部分各有多大。`}横条上的圆点越靠右，在本榜的位置越高；比较少于 ${platform.site?.limits?.provisionalGames ?? 30} 次的标为「暂定」。</dd></div>
     <div><dt>达标</dt><dd>${single ? `至少 ${s.minimumGames} 场、有效投票者至少 ${s.minimumEffectiveVoters} 人才排名，单题榜不看题数。` : `分类榜和领域榜上，至少 ${s.minimumGames} 场、${s.minimumTasks} 道题，比较最多的一道题不超过 ${percent(s.maxTaskShare)}%，有效投票者至少 ${s.minimumEffectiveVoters} 人才排名；单题榜不看题数。`}满 ${s.minimumGames} 场但没有达标的列入「观察区」，并写明原因。</dd></div>
     ${weights.length && !single ? `<div><dt>综合</dt><dd>综合榜把${labels}${['', '一', '两', '三', '四', '五'][weights.length] ?? weights.length}张分类榜的分数${equal ? '等权平均' : `按 ${weights.map(([, weight]) => weight).join(' / ')} 加权平均`}。各类都达标的才排名，其余列在下方并显示各类名次。</dd></div>` : ''}
     ${s.weighted ? '<div><dt>权重</dt><dd>每票按投票时的身份取基础权重，同一投票者对同一模型超过 20 场后递减。胜平负和实际胜率是原始票数。</dd></div>' : ''}`;
 }
-// curated: { since, threshold } when the page shows a curated board, else null. scoring: the board's
+// curated: { since } when the page shows a curated board, else null. scoring: the board's
 // scoring block; version 3 replaces the interval, scope and display notes.
 export const boardNotes = (open = false, curated = null, limitWorks = true, scoring = null) => `<details class="board-notes"${open ? ' open' : ''}>
   <summary>计分方法${icon('next')}</summary>
   <dl>
     <div><dt>比较</dt><dd>盲评每次展示同一道题的两件作品，左右随机、身份隐藏，投票之后才揭晓模型。</dd></div>
     <div><dt>计分</dt><dd>Bradley–Terry 模型根据全部有效比较，估计每个配置被偏好的强度，「不分伯仲」计为双方各得半场。分数折算到 Elo 刻度：1000 为平均水平，高出 400 分约等于被偏好的机会高十倍。结果与投票先后顺序无关。</dd></div>
-    ${!curated && scoring?.version >= 3 ? v3Notes(scoring) : `<div><dt>区间</dt><dd>分数后的 ± 与横条表示约 95% 的不确定范围，横条颜色越接近朱红，在本榜的位置越高；比较少于 ${platform.site?.limits?.provisionalGames ?? 30} 次的配置标为「暂定」。</dd></div>`}
+    ${!curated && scoring?.version >= 3 ? v3Notes(scoring) : `<div><dt>区间</dt><dd>分数后的 ± 与横条表示约 95% 的不确定范围，横条上的圆点越靠右，在本榜的位置越高；比较少于 ${platform.site?.limits?.provisionalGames ?? 30} 次的配置标为「暂定」。</dd></div>`}
     ${curated ? `<div><dt>范围</dt><dd>精选总榜合并全部精选题，各分区只合并本分区的题，各自重新计算，不截取总榜。只计同题比较，不平均各题分数。题目加入、移出或换分区后，下一次计算（10 分钟内）生效。</dd></div>
     <div><dt>计入</dt><dd>${curated.since ? `只统计 ${formatDate(curated.since)} 之后、投票当时为 Lv1 及以上的成员的选择` : '只统计投票当时为 Lv1 及以上的成员的选择'}；Lv0 和访客的选择只进大众榜。同一用户对同一对作品只计一次，跳过不计。同一配置（按模型时为同一模型）的两件作品之间的比较不参与计分，也不计入有效比较数。作品被标记存疑或删除后，相关投票自动移出，恢复后重新计入。</dd></div>
     <div><dt>入榜</dt><dd>模型在本榜范围内有效比较至少 21 场才入榜（总榜和每个分区分别判断，不借用大众榜的比较数）；按配置还要求该配置至少 21 场。</dd></div>
@@ -90,6 +113,7 @@ export const boardNotes = (open = false, curated = null, limitWorks = true, scor
     <div><dt>来源筛选</dt><dd>按 Harness 或服务商筛选时，只统计两件作品在投票当时都满足条件的比较；计分单位不变。服务商分为官方、非官方，未填写的为「未注明」；只填了「其他」的 Harness 和未记录来源的较早投票按「未注明」统计。</dd></div>
     <div><dt>不计分</dt><dd>表情互动与浏览次数都不影响榜单。</dd></div>
     <div><dt>更新</dt><dd>每 10 分钟计算一次，新投票将在下一次更新时计入。</dd></div>
+    ${!curated && guidedBuild() ? '<div><dt>测试计分</dt><dd>这里预览新的 v3 计分，正式榜单仍按现行方法计算。</dd></div>' : ''}
   </dl>
 </details>`;
 
@@ -104,21 +128,14 @@ let boards = 0;
 
 export function mountBoard(container, ctx) {
   const limitWorks = !ctx.task;
-  // The guided trial build previews the next scoring; curated boards keep the current one.
-  const guided = globalThis.SAME_PROMPT_CONFIG?.guidedVoting === true;
-  const nextBoard = guided && !ctx.curated;
-  // Only the board without task, category or domain is the composite (contract: contracts/leaderboard-v3.md).
-  const overall = !ctx.task && !ctx.category && !ctx.domain && !ctx.curated;
-  // v3 defaults to models on the overall board and configurations elsewhere, each remembered on its own.
-  // A board once seen as v3 starts that way next time, so the switch day costs one extra read at most.
-  let v3 = !ctx.curated && (nextBoard || store.get('board-scoring') === '3');
-  const unitKey = () => v3 ? `board-unit-${overall ? 'overall' : 'scoped'}` : 'board-unit';
-  const pickUnit = () => {
-    const saved = store.get(unitKey());
-    return saved === 'model' || saved === 'config' ? saved : v3 && overall ? 'model' : 'config';
-  };
-  let unit = pickUnit();
-  const openGroups = new Set();
+  const guided = guidedBuild(), overall = isOverall(ctx);
+  // What the address asks for on the full page: unit, order, search and source filters (mount).
+  const asked = ctx.state ?? {};
+  let v3 = startsV3(ctx);
+  let chosen = isUnit(asked.by) ? asked.by : null;
+  let unit = chosen ?? unitOf(ctx, v3);
+  let sort = asked.sort || 'score';
+  const openGroups = new Set(), folded = new Map();
   // Cost (token-cost design §5.5): only on aggregate public boards, and only when the server shows
   // amounts (GET /api/pricing showCost). Until then nothing here changes the board.
   const costScope = !ctx.task && !ctx.curated && !ctx.embedded && Boolean(ctx.DATA);
@@ -131,10 +148,12 @@ export function mountBoard(container, ctx) {
   let currentData = null;
   let request = null;
   let destroyed = false;
-  let query = '';
-  let text = '';
+  let text = asked.q ?? '';
+  let query = text.trim().toLowerCase();
   // Provenance filters live on the full page only: the embedded board also drives the task page's score sort.
-  const filters = { harness: '', provider: '' };
+  const source = (value, registry) => value === 'unset' || registry?.has(value) ? value : '';
+  const filters = { harness: source(asked.harness, ctx.HARNESSES), provider: source(asked.provider, ctx.PROVIDERS) };
+  const saveState = () => ctx.onState?.({ by: unit === defaultUnit(ctx, v3) ? '' : unit, ...filters, sort: sort === 'score' ? '' : sort, q: text.trim() });
   const filterable = !ctx.embedded;
   const filterActive = () => Boolean(filters.harness || filters.provider);
 
@@ -267,29 +286,27 @@ export function mountBoard(container, ctx) {
       : `<div class="board-empty"><p class="board-empty-title">精选榜等待比较</p><p>${explanation}模型或配置在本榜至少有 ${data.minimumGames ?? 21} 场有效比较后上榜，在那之前不给出没有依据的名次。</p><p class="board-meta">${counts}</p><div class="board-empty-actions">${go}</div></div>`;
   }
 
-  // Toolbar, update time and the notes above the table; v2 keeps its work-count switch, v3 reads its thresholds.
+  // Toolbar, one status line and the notices this board needs; the rules live in 计分方法 below the table.
   function head(data, count, hiddenCount = 0) {
     const { totals } = data;
     const v3Board = isV3(data);
     const unsupported = (filterActive() && !data.filters) || (ctx.category && data.category === undefined) || (ctx.domain && data.domain === undefined);
     const thin = ctx.domain && data.domain !== undefined && count && ((totals.tasks ?? 0) < THIN.tasks || totals.votes < THIN.votes);
-    const meta = `${totals.votes} 次有效比较 · ${totals.voters} 位参与者 · ${count} 个${unit === 'model' ? '模型' : '配置'}${v3Board ? '排名' : '有评分'}${data.filters ? ' · 仅统计两件作品来源都符合筛选的比较' : ''}`;
     // On the full page the sidebar already counts comparisons and voters, so search leads the toolbar.
-    const search = `<label class="collection-search">${icon('search')}<input type="search" data-board-search aria-label="搜索模型" placeholder="搜索模型" value="${esc(text)}"></label>`;
-    const unitControl = `<div class="seg" role="group" aria-label="计分单位">${Object.entries(UNITS).map(([value, text]) => `<button data-board-unit="${value}" aria-pressed="${value === unit}">${text}</button>`).join('')}</div>`
-      + (costOn && costScope ? `<div class="seg" role="group" aria-label="视图">${[['rank', '排名'], ['cost', '花费图']].map(([value, text]) => `<button data-board-view="${value}" aria-pressed="${value === (ctx.view ?? 'rank')}">${text}</button>`).join('')}</div>` : '');
-    const s = data.scoring;
+    const search = `<label class="collection-search">${icon('search')}<input type="search" data-board-search aria-label="搜索模型" placeholder="搜索模型" enterkeyhint="go" value="${esc(text)}"></label>`;
+    const unitControl = `<div class="seg" role="group" aria-label="计分单位">${Object.entries(UNITS).map(([value, text]) => `<button type="button" data-board-unit="${value}" aria-pressed="${value === unit}">${text}</button>`).join('')}</div>`
+      + (costOn && costScope ? `<div class="seg" role="group" aria-label="视图">${[['rank', '排名'], ['cost', '花费图']].map(([value, text]) => `<button type="button" data-board-view="${value}" aria-pressed="${value === (ctx.view ?? 'rank')}">${text}</button>`).join('')}</div>` : '');
+    const updated = data.updatedAt ? `<time data-board-updated datetime="${esc(data.updatedAt)}" title="${esc(formatTime(data.updatedAt))}">${ago(data.updatedAt)}</time>` : '';
     return (filterable
-      ? `<div class="collection-toolbar">${search}<div class="toolbar-actions">${typeof ctx.toolbar === 'function' ? ctx.toolbar() : ctx.toolbar ?? ''}${filterSelect('harness', 'Harness', ctx.HARNESSES)}${filterSelect('provider', '服务商', ctx.PROVIDERS)}${unitControl}</div></div>${data.filters ? '<p class="muted">仅统计两件作品来源都符合筛选的比较。</p>' : ''}`
-      : `<div class="board-head"><p class="board-meta">${meta}</p>${unitControl}</div>`)
-      + `<p class="board-meta"><span>每 10 分钟更新一次</span>${data.updatedAt ? ` · <span>最近计算</span> <time datetime="${esc(data.updatedAt)}" data-i18n-time="${esc(data.updatedAt)}">${esc(formatTime(data.updatedAt))}</time>` : ''}</p>`
-      + (limitWorks && !v3Board && ctx.view !== 'cost' ? `<div class="board-display"><label class="board-sample-toggle"><input type="checkbox" data-board-small${showSmallSamples ? ' checked' : ''}><span>显示作品少于 5 件的条目</span></label>${hiddenCount ? `<span class="board-meta">已隐藏 ${hiddenCount} 个作品不足 5 件的条目</span>` : ''}</div>` : '')
-      + (v3Board ? `<p class="muted">当前范围内至少有 ${s.minimumGames} 场有效比较才显示；${s.minimumGames}–${(data.provisionalGames ?? 30) - 1} 场标为暂定。</p>` : '<p class="muted">当前范围内至少有 21 场有效比较才显示；21–29 场标为暂定。</p>')
-      + (nextBoard ? '<p class="muted">测试计分：这里预览新的 v3 计分，正式榜单仍按现行方法计算。</p>' : '')
-      + (ctx.curated && unit === 'config' ? '<p class="muted">入榜同时要求模型与当前配置各有至少 21 场有效比较。</p>' : '')
-      + (ctx.curated && count && totals.votes < 50 ? `<p class="muted">精选榜刚开始计票：目前 ${totals.votes} 次有效比较，名次可能随新票大幅变动。</p>` : '')
-      + (unsupported ? '<p class="muted">后端暂不支持这项筛选，下面是未筛选的榜单。</p>' : '')
-      + (thin ? `<p class="muted">样本不足：「${esc(ctx.domain)}」目前只有 ${totals.tasks ?? 0} 道题、${totals.votes} 次有效比较参与计分，名次可能随新票大幅变动，仅供参考。</p>` : '');
+      ? `<div class="collection-toolbar board-toolbar">${search}<div class="toolbar-actions">${typeof ctx.toolbar === 'function' ? ctx.toolbar() : ctx.toolbar ?? ''}${filterSelect('harness', 'Harness', ctx.HARNESSES)}${filterSelect('provider', '服务商', ctx.PROVIDERS)}${unitControl}</div></div>`
+      : `<div class="board-head"><p class="board-meta">${totals.votes} 次有效比较 · ${totals.voters} 位参与者 · ${count} 个${unit === 'model' ? '模型' : '配置'}${v3Board ? '排名' : '有评分'}</p>${unitControl}</div>`)
+      + `<div class="board-status"><p class="board-meta">${updated}<span class="board-cadence">${updated ? ' · ' : ''}<span>每 10 分钟更新一次</span></span>${v3Board && guided ? ' · <span title="这里预览新的 v3 计分，正式榜单仍按现行方法计算。">v3 测试计分</span>' : ''}</p>
+        ${limitWorks && !v3Board && ctx.view !== 'cost' ? `<label class="board-sample-toggle"><input type="checkbox" data-board-small${showSmallSamples ? ' checked' : ''}><span>显示作品少于 5 件的条目</span>${hiddenCount ? `<span class="board-meta">已隐藏 ${hiddenCount} 条</span>` : ''}</label>` : ''}
+        ${ctx.onState ? `<button class="text-action" type="button" data-board-copy>${icon('link')}<span>复制链接</span></button>` : ''}</div>`
+      + (data.filters ? '<p class="board-notice">仅统计两件作品来源都符合筛选的比较。</p>' : '')
+      + (ctx.curated && count && totals.votes < 50 ? `<p class="board-notice">精选榜刚开始计票：目前 ${totals.votes} 次有效比较，名次可能随新票大幅变动。</p>` : '')
+      + (unsupported ? '<p class="board-notice">后端暂不支持这项筛选，下面是未筛选的榜单。</p>' : '')
+      + (thin ? `<p class="board-notice">样本不足：「${esc(ctx.domain)}」目前只有 ${totals.tasks ?? 0} 道题、${totals.votes} 次有效比较参与计分，名次可能随新票大幅变动，仅供参考。</p>` : '');
   }
 
   // Nothing to list: say why, by filter, curated state or the first votes.
@@ -311,10 +328,10 @@ export function mountBoard(container, ctx) {
 
   const unrankedList = (unranked) => unranked.length ? `<details class="board-unranked"><summary>还没有比较数据的${unit === 'model' ? '模型' : '配置'} · ${unranked.length}${icon('next')}</summary><p data-i18n-ignore>${unranked.map((row) => `${esc(row.modelName)}${row.effort ? ` · ${esc(row.effort)}` : ''}`).join('、')}</p></details>` : '';
   const searchText = (row, m) => esc([row.modelName, row.effort, m.vendor].join(' ').toLowerCase());
-  const nameParts = (data, row) => `<b data-i18n-ignore>${esc(row.modelName)}</b>${row.effort ? `<span class="badge" data-i18n-ignore>${esc(row.effort)}</span>` : ''}${row.provisional ? `<span class="badge provisional" title="比较少于 ${data.provisionalGames ?? platform.site?.limits?.provisionalGames ?? 30} 次">暂定</span>` : ''}`;
+  const nameParts = (data, row, m) => `${modelName(m, row.key, row.modelName)}${row.effort ? `<span class="badge" data-i18n-ignore>${esc(row.effort)}</span>` : ''}${row.provisional ? `<span class="badge provisional" title="比较少于 ${data.provisionalGames ?? platform.site?.limits?.provisionalGames ?? 30} 次">暂定</span>` : ''}`;
   const recordCells = (row) => row.games == null ? '<td class="c-games">—</td><td class="c-record">—</td><td class="c-rate">—</td>'
     : `<td class="c-games"><span data-i18n-number="${row.games}">${row.games}</span></td>
-      <td class="c-record"><span data-i18n-number="${row.wins}">${row.wins}</span><span>·</span><span data-i18n-number="${row.draws}">${row.draws}</span><span>·</span><span data-i18n-number="${row.losses}">${row.losses}</span></td>
+      <td class="c-record"><span data-i18n-number="${row.wins}">${row.wins}</span><i>·</i><span data-i18n-number="${row.draws}">${row.draws}</span><i>·</i><span data-i18n-number="${row.losses}">${row.losses}</span></td>
       <td class="c-rate">${Math.round(row.winRate * 100)}%</td>`;
   const rangeBar = (row, at) => {
     const from = at(row.score - row.interval), to = at(row.score + row.interval);
@@ -325,6 +342,22 @@ export function mountBoard(container, ctx) {
     const high = Math.max(1000, ...rows.map((row) => row.score + row.interval));
     return (value) => (((value - low) / Math.max(high - low, 1)) * 100).toFixed(2);
   };
+
+  // A score with its ± explained: the interval in plain words, then what it is made of. Hover, keyboard
+  // focus or a tap shows it (platform.css .score-tip).
+  function scoreCell(row, spread = '') {
+    if (row.score == null) return '<td class="c-score">—</td>';
+    const [score, low, high] = [row.score, row.score - row.interval, row.score + row.interval].map(Math.round);
+    const interval = Math.round(row.interval), id = `board-tip-${board}-${++tips}`;
+    return `<td class="c-score"><span class="score-tip"><button type="button" class="score-tip-btn" data-score-tip="${esc(row.key)}" aria-describedby="${id}"><b><span data-i18n-number="${score}">${score}</span></b><small>±<span data-i18n-number="${interval}">${interval}</span></small></button><span class="score-tip-text" role="tooltip" id="${id}"><span>真实水平约 95% 可能在 ${low}–${high} 分</span>${spread ? `<span>${spread}</span>` : ''}</span></span></td>`;
+  }
+  // Every column the reader can sort by; parts of the composite join by category name.
+  const sortValues = (cost, cats = []) => ({ score: (row) => row.score, games: (row) => row.games, record: (row) => row.wins, rate: (row) => row.winRate, works: (row) => row.works,
+    cost: (row) => { const g = cost?.groups.get(row.key); return g && g.status !== 'insufficient' ? g.multiple : null; },
+    ...Object.fromEntries(cats.map((c) => [c, (row) => row.parts?.[c]?.aligned])) });
+  const RECORD_HEADS = (rate) => `${sortHead('c-games', 'games', '比较', sort)}${sortHead('c-record', 'record', '胜 · 平 · 负', sort)}${sortHead('c-rate', 'rate', rate, sort)}`;
+  const firstHeads = () => `<th class="c-rank" scope="col">名次</th><th class="c-model" scope="col">${unit === 'model' ? '模型' : '模型 · 档位'}</th>${hasRadars ? '<th class="c-radar" scope="col">能力维度</th>' : ''}${sortHead('c-score', 'score', '评分', sort)}<th class="c-range" scope="col"><span class="sr">区间</span></th>`;
+  const FOUND = '<p class="board-meta board-found" data-board-found role="status" hidden></p>';
 
   // ---- cost ----------------------------------------------------------------------------
   // The works this board covers: its questions (category, domain) and its source filters. Medians stay
@@ -368,9 +401,11 @@ export function mountBoard(container, ctx) {
     const tag = cost.front.has(row.key) ? '<span class="badge cost-tag">前沿</span>' : g.status === 'provisional' ? '<span class="badge cost-tag is-soft">暂定</span>' : '';
     return `<td class="c-cost"><span class="cost-mult">${tag}<b>${formatMultiple(g.multiple)}</b></span><small>${money(g.medianCost)} / 件 · ${g.works} 件</small></td>`;
   }
-  const COST_HEAD = '<th class="c-cost" scope="col">花费</th>';
+  const costHead = () => sortHead('c-cost', 'cost', '花费', sort);
   const COST_NOTE = '<p class="fine cost-note">花费列：各题花费 ÷ 同题中位的几何平均，以及单件花费中位；件数是管理员实测的件数，不是「作品」列的全部作品。按官方标价折算，名次仍按评分。</p>';
 
+  const chartWidth = () => (drawnWidth = Math.max(320, container.clientWidth || 880));
+  let drawnWidth = 0;
   // The cost view: the chart for configurations or models, a cost table for Harness groupings.
   function controlsOf(by, scored, seg, select) {
     return `<div class="cost-controls">${select}${scored ? seg('横轴', [['multiple', '花费倍数'], ['cost', '单件中位']], costX) : ''}${seg('币种', [['CNY', '¥'], ['USD', '$']], currency)}
@@ -402,8 +437,8 @@ export function mountBoard(container, ctx) {
     const controls = controlsOf(by, scored, seg, select);
     const legend = '<p class="cost-legend" aria-hidden="true"><span><i class="is-front"></i>前沿</span><span><i></i>其他</span><span><i class="is-provisional"></i>暂定（3–4 件），不参与前沿</span><span><i class="is-line"></i>前沿线</span></p>';
     return `${controls}
-      <p class="muted">花费图仍在试行，全部按暂定看待。评分来自全部有效比较，花费只来自管理员实测的作品，两者各自独立。</p>
-      ${scored ? (rated.filter(plottable).length >= 2 ? `${legend}<div class="cost-scroll">${scatter(rated, { x: costX, connect: connect && by === 'config', currency, fx: pricing?.fx })}</div>
+      <p class="board-notice">花费图仍在试行，全部按暂定看待。评分来自全部有效比较，花费只来自管理员实测的作品，两者各自独立。前沿上的条目，没有别的条目既更便宜又评分更高。</p>
+      ${scored ? (rated.filter(plottable).length >= 2 ? `${legend}<div class="cost-plot">${scatter(rated, { x: costX, connect: connect && by === 'config', currency, fx: pricing?.fx, width: chartWidth() })}</div>
         ${zero.length ? `<p class="fine cost-zero">花费为 0，无法画在对数轴上：<span data-i18n-ignore>${zero.map((p) => esc(p.name)).join('、')}</span>。它们仍列在数据表里。</p>` : ''}
         ${front.length ? `<div class="cost-path-wrap"><p class="usage-label">前沿路径</p>${frontierSteps(front, { x: costX, currency, fx: pricing?.fx })}</div>` : ''}` : '<p class="muted">当前筛选下有评分且样本足够的条目不足两个，暂不作图。</p>')
         : `<p class="muted">${by === 'harness' ? 'Harness 没有评分，这里只按花费倍数排序。' : '模型 + Harness 没有评分，这里只按花费倍数排序。'}</p>`}
@@ -422,22 +457,23 @@ export function mountBoard(container, ctx) {
     if (!rows.length) return empty(data, top, unranked);
     const at = axis(rows);
     const cost = costColumn(rows);
-    const body = rows.map((row, index) => {
-      const rank = index + 1;
+    const places = new Map(rows.map((row, index) => [row, index + 1]));
+    const body = ordered(rows, sort, sortValues(cost)).map((row) => {
+      const rank = places.get(row);
       const m = modelOf(row);
       const rowClass = [row.provisional ? 'is-provisional' : '', rank === 1 ? 'is-first' : ''].filter(Boolean).join(' ');
       return `<tr${rowClass ? ` class="${rowClass}"` : ''} data-board-row="${searchText(row, m)}">
       <td class="c-rank${rank <= 3 ? ' is-top' : ''}">${pad(rank)}</td>
-      <td class="c-model"><span class="board-model">${brandMark(m, 'brand-mark sm')}<span class="board-name">${nameParts(data, row)}<small>${[vendorLine(m), ...standingsOf(data, row)].join(' · ')}</small></span></span></td>
+      <td class="c-model"><span class="board-model">${brandMark(m, 'brand-mark sm')}<span class="board-name">${nameParts(data, row, m)}<small>${[vendorLine(m), ...standingsOf(data, row)].join(' · ')}</small></span></span></td>
       ${radarCell(row)}
-      <td class="c-score"><b><span data-i18n-number="${row.score}">${row.score}</span></b><small>±<span data-i18n-number="${row.interval}">${row.interval}</span></small></td>
+      ${scoreCell(row)}
       <td class="c-range" aria-hidden="true">${rangeBar(row, at)}</td>${costCell(cost, row)}
       ${recordCells(row)}
       <td class="c-works"><span data-i18n-number="${row.works}">${row.works}</span></td>
     </tr>`;
     }).join('');
-    return `${top}${radarNote()}<div class="board-wrap"><table class="board${hasRadars ? ' has-radars' : ''}">
-      <thead><tr><th class="c-rank" scope="col">名次</th><th class="c-model" scope="col">${unit === 'model' ? '模型' : '模型 · 档位'}</th>${hasRadars ? '<th class="c-radar" scope="col">能力维度</th>' : ''}<th class="c-score" scope="col">评分</th><th class="c-range" scope="col"><span class="sr">区间</span></th>${cost ? COST_HEAD : ''}<th class="c-games" scope="col">比较</th><th class="c-record" scope="col">胜 · 平 · 负</th><th class="c-rate" scope="col">胜率</th><th class="c-works" scope="col">作品</th></tr></thead>
+    return `${top}${radarNote()}${FOUND}<div class="board-wrap is-fit"><table class="board${cost ? ' has-cost' : ''}${hasRadars ? ' has-radars' : ''}">
+      <thead><tr>${firstHeads()}${cost ? costHead() : ''}${RECORD_HEADS('胜率')}${sortHead('c-works', 'works', '作品', sort)}</tr></thead>
       <tbody>${body}</tbody>
     </table></div>${cost ? COST_NOTE : ''}
     <p class="muted filter-empty" data-board-none hidden>没有匹配的模型，请换个关键词。</p>
@@ -476,16 +512,7 @@ export function mountBoard(container, ctx) {
       const split = tasks ? `投票 ±${votes}，换题 ±${tasks}` : `投票 ±${votes}`;
       return composite ? `混合池参考分，不参与综合排名；${split}` : split;
     };
-    // The explanation sits in a focusable button: hover, keyboard focus or a tap shows it (platform.css .score-tip).
-    const scoreCell = (row, group) => {
-      if (row.score == null) return '<td class="c-score">—</td>';
-      const value = `<b><span data-i18n-number="${Math.round(row.score)}">${Math.round(row.score)}</span></b><small>±<span data-i18n-number="${Math.round(row.interval)}">${Math.round(row.interval)}</span></small>`;
-      const spread = spreadOf(row, group);
-      if (!spread) return `<td class="c-score">${value}</td>`;
-      const id = `board-tip-${board}-${++tips}`;
-      return `<td class="c-score"><span class="score-tip"><button type="button" class="score-tip-btn" data-score-tip aria-describedby="${id}">${value}</button><span class="score-tip-text" role="tooltip" id="${id}">${spread}</span></span></td>`;
-    };
-    const line = (row, m, extra = '') => `<td class="c-model"><span class="board-model">${brandMark(m, 'brand-mark sm')}<span class="board-name">${nameParts(data, row)}<small>${[vendorLine(m), ...(ctx.task || row.tasks == null ? [] : [`<span>${row.tasks} 道题</span>`])].join(' · ')}</small>${extra}</span></span></td>`;
+    const line = (row, m, extra = '') => `<td class="c-model"><span class="board-model">${brandMark(m, 'brand-mark sm')}<span class="board-name">${nameParts(data, row, m)}<small>${[vendorLine(m), ...(ctx.task || row.tasks == null ? [] : [`<span>${row.tasks} 道题</span>`])].join(' · ')}</small>${extra}</span></span></td>`;
     const tail = (row) => `${recordCells(row)}${composite ? '' : `<td class="c-works">${row.works == null ? '—' : `<span data-i18n-number="${row.works}">${row.works}</span>`}</td>`}`;
     const render = (group) => (row) => {
       const m = modelOf(row);
@@ -500,24 +527,27 @@ export function mountBoard(container, ctx) {
       ${rank}
       ${line(row, m, group === 'watch' ? reasons : partsLine(row))}
       ${radarCell(row)}
-      ${scoreCell(row, group)}
+      ${scoreCell(row, spreadOf(row, group))}
       <td class="c-range" aria-hidden="true">${group === 'ranked' ? rangeBar(row, at) : ''}</td>${costCell(cost, row)}
       ${middle}
       ${tail(row)}
     </tr>`;
     };
+    const values = sortValues(cost, cats);
+    // A folded group holds only its heading; its rows are built when it opens or a search looks through it.
     const fold = (group, note, list) => {
       if (!list.length) return '';
-      const open = openGroups.has(group);
+      const open = openGroups.has(group), rows = () => ordered(list, sort, values).map(render(group)).join('');
+      if (!open) folded.set(group, rows);
       return `<tbody class="board-group${open ? ' is-open' : ''}" data-board-group="${group}">
       <tr class="board-group-head"><th colspan="${columns}" scope="rowgroup"><button type="button" data-board-group-toggle="${group}" aria-expanded="${open}">${icon('next')}<b>${GROUPS[group]}</b><span class="board-group-count" data-i18n-number="${list.length}">${list.length}</span><span class="board-group-note">${note}</span></button></th></tr>
-      ${list.map(render(group)).join('')}
+      ${open ? rows() : ''}
     </tbody>`;
     };
     const noun = unit === 'model' ? '模型' : '配置';
-    return `${top}${radarNote()}<p class="board-meta board-found" data-board-found hidden></p><div class="board-wrap"><table class="board is-v3${composite ? ' is-composite' : ''}${cost ? ' has-cost' : ''}${hasRadars ? ' has-radars' : ''}">
-      <thead><tr><th class="c-rank" scope="col">名次</th><th class="c-model" scope="col">${unit === 'model' ? '模型' : '模型 · 档位'}</th>${hasRadars ? '<th class="c-radar" scope="col">能力维度</th>' : ''}<th class="c-score" scope="col">评分</th><th class="c-range" scope="col"><span class="sr">区间</span></th>${cost ? COST_HEAD : ''}${cats.map((c) => `<th class="c-part" scope="col">${esc(categoryLabel(c))}</th>`).join('')}<th class="c-games" scope="col">比较</th><th class="c-record" scope="col">胜 · 平 · 负</th><th class="c-rate" scope="col">实际胜率</th>${composite ? '' : '<th class="c-works" scope="col">作品</th>'}</tr></thead>
-      <tbody data-board-group="ranked">${rows.length ? rows.map(render('ranked')).join('') : `<tr class="board-group-empty"><td colspan="${columns}">还没有达标的${noun}，已有成绩的列在下方。</td></tr>`}</tbody>
+    return `${top}${radarNote()}${FOUND}<div class="board-wrap is-fit"><table class="board is-v3${composite ? ' is-composite' : ''}${cost ? ' has-cost' : ''}${hasRadars ? ' has-radars' : ''}">
+      <thead><tr>${firstHeads()}${cost ? costHead() : ''}${cats.map((c) => sortHead('c-part', c, esc(categoryLabel(c)), sort)).join('')}${RECORD_HEADS('实际胜率')}${composite ? '' : sortHead('c-works', 'works', '作品', sort)}</tr></thead>
+      <tbody data-board-group="ranked">${rows.length ? ordered(rows, sort, values).map(render('ranked')).join('') : `<tr class="board-group-empty"><td colspan="${columns}">还没有达标的${noun}，已有成绩的列在下方。</td></tr>`}</tbody>
       ${fold('partial', '有各类名次，缺类的不进综合排名', partial)}
       ${fold('watch', '有分数，暂不排名', watch)}
     </table></div>${cost ? COST_NOTE : ''}
@@ -529,7 +559,11 @@ export function mountBoard(container, ctx) {
   function applyQuery() {
     // The cost view has no rows to hide: it redraws its chart and tables for the query.
     const costBody = ctx.view === 'cost' && pricing && currentData ? $('[data-cost-body]', container) : null;
-    if (costBody) costBody.innerHTML = costView(currentData);
+    if (costBody) return void redraw(costBody, costView(currentData));
+    for (const [name, rows] of folded) if (query || openGroups.has(name)) {
+      $(`tbody[data-board-group="${name}"]`, container)?.insertAdjacentHTML('beforeend', rows());
+      folded.delete(name);
+    }
     const rows = [...container.querySelectorAll('[data-board-row]')];
     const found = {};
     for (const row of rows) {
@@ -547,12 +581,33 @@ export function mountBoard(container, ctx) {
     }
     const where = $('[data-board-found]', container);
     if (where) {
+      const count = (n) => `<span data-i18n-number="${n}">${n}</span>`;
       where.hidden = !query || !shown;
-      where.innerHTML = ['<span>搜索结果</span>', ...Object.keys(GROUPS).filter((name) => found[name]).map((name) => `<span>${GROUPS[name]}</span> <span data-i18n-number="${found[name]}">${found[name]}</span>`)].join(' · ');
+      where.innerHTML = ['<span>搜索结果</span>', ...(found[''] ? [count(found[''])] : []), ...Object.keys(GROUPS).filter((name) => found[name]).map((name) => `<span>${GROUPS[name]}</span> ${count(found[name])}`)].join(' · ')
+        + '<button class="text-action" type="button" data-board-locate>在榜单中定位</button>';
     }
   }
+  // Leaves the search and shows its best match where it stands on the board, with its neighbours around it.
+  function locate() {
+    const row = [...container.querySelectorAll('[data-board-row]')].find((item) => !item.hidden);
+    if (!row || !query) return;
+    if (row.dataset.boardIn && row.dataset.boardIn !== 'ranked') openGroups.add(row.dataset.boardIn);
+    search('');
+    row.scrollIntoView({ block: 'center' });
+    row.classList.add('is-located');
+    setTimeout(() => row.classList.remove('is-located'), 2600);
+    (row.querySelector('.board-link') ?? row.querySelector('.score-tip-btn'))?.focus({ preventScroll: true });
+  }
+  function search(value) {
+    text = value;
+    query = value.trim().toLowerCase();
+    const field = $('[data-board-search]', container);
+    if (field && field.value !== value) field.value = value;
+    applyQuery();
+    saveState();
+  }
 
-  let drawn = false;
+  let drawn = false, drawnPath = '';
   function draw(data) {
     if (ctx.curated && data.audience !== 'curated') throw new Error('后端尚未支持精选榜，请更新后端后重试');
     if (!Array.isArray(data.rows) || !Array.isArray(data.unranked) || !data.totals) throw new Error('服务暂时不可用，请稍后重试。');
@@ -560,42 +615,42 @@ export function mountBoard(container, ctx) {
     if (!ctx.curated && isV3(data) !== v3) {
       v3 = isV3(data);
       store.set('board-scoring', v3 ? '3' : '2');
-      if (pickUnit() !== unit) {
-        unit = pickUnit();
+      const own = chosen ?? unitOf(ctx, v3);
+      if (own !== unit) {
+        unit = own;
         load();
         return;
       }
     }
-    if (ctx.view === 'cost' && costScope) {
-      const typing = document.activeElement?.matches('[data-board-search]');
-      container.innerHTML = head(data, rankedRows(data).length) + `<div data-cost-body>${pricing ? costView(data) : '<p class="muted">正在载入花费…</p>'}</div>`;
-      if (typing) $('[data-board-search]', container)?.focus();
-      currentData = data;
-      ctx.onData?.(data, { visibleRows: rankedRows(data).length });
-      drawn = true;
-      return;
-    }
-    // A fresh board can land while the reader types; the search keeps its focus.
-    const typing = document.activeElement?.matches('[data-board-search]');
-    const togglingSamples = document.activeElement?.matches('[data-board-small]');
-    const visible = v3 ? { rows: data.rows, unranked: [] } : visibleBoardEntries(data, !limitWorks || showSmallSamples);
-    container.innerHTML = table(data, visible) + (ctx.embedded ? boardNotes(false, null, limitWorks, data.scoring) : '');
-    if (typing) $('[data-board-search]', container)?.focus();
-    if (togglingSamples) $('[data-board-small]', container)?.focus();
-    applyQuery();
+    folded.clear();
+    const cost = ctx.view === 'cost' && costScope;
+    const visible = cost ? { rows: rankedRows(data), unranked: [] } : v3 ? { rows: data.rows, unranked: [] } : visibleBoardEntries(data, !limitWorks || showSmallSamples);
+    redraw(container, cost ? head(data, visible.rows.length) + `<div data-cost-body>${pricing ? costView(data) : '<p class="muted">正在载入花费…</p>'}</div>`
+      : table(data, visible) + (ctx.embedded ? boardNotes(false, null, limitWorks, data.scoring) : ''));
     currentData = data;
-    paintRadars();
+    if (!cost) { applyQuery(); paintRadars(); }
     ctx.onData?.(data, { visibleRows: visible.rows.length });
     drawn = true;
+  }
+  // The same board calculated again: only its time moves on, and the reader's place stays untouched.
+  const sameBoard = (a, b) => JSON.stringify({ ...a, updatedAt: 0, nextUpdateAt: 0 }) === JSON.stringify({ ...b, updatedAt: 0, nextUpdateAt: 0 });
+  function show(data, path) {
+    if (drawn && drawnPath === path && (data === currentData || sameBoard(data, currentData))) {
+      currentData = data;
+      const time = $('[data-board-updated]', container);
+      if (time) Object.assign(time, { dateTime: data.updatedAt, title: formatTime(data.updatedAt), textContent: ago(data.updatedAt) });
+      return;
+    }
+    draw(data);
+    drawnPath = path;
   }
   // A board seen before draws at once from memory; the fresh one replaces it only if it differs.
   function load() {
     if (destroyed) return Promise.resolve();
-    const params = new URLSearchParams({ by: unit, ...(ctx.curated ? { audience: 'curated', ...(ctx.sectionId ? { sectionId: ctx.sectionId } : {}) } : ctx.task ? { task: ctx.task.id } : { ...(ctx.category ? { category: ctx.category } : {}), ...(ctx.domain ? { domain: ctx.domain } : {}) }) });
-    if (filterable) for (const [field, value] of Object.entries(filters)) if (value) params.set(field, value);
-    const path = `leaderboard${nextBoard ? '/next' : ''}?${params}`;
+    const path = boardPath(ctx, unit, filters);
     if (request?.path === path) return request.promise;
     void loadRadars(true);
+    saveState();
     request?.controller.abort();
     const controller = new AbortController();
     const reading = { path, controller, promise: null };
@@ -603,6 +658,8 @@ export function mountBoard(container, ctx) {
     let known = recall(path);
     let fromMemory = false;
     container.setAttribute('aria-busy', 'true');
+    // Another unit or filter dims the board it replaces; a refresh of the same board does not.
+    if (drawn && drawnPath !== path) container.setAttribute('data-switching', '');
     $('[data-board-error]', container)?.remove();
     // Include the JSON body in the deadline. Cancelled responses may finish late;
     // only this request may draw or clear the busy state.
@@ -613,12 +670,12 @@ export function mountBoard(container, ctx) {
     const timer = setTimeout(() => controller.abort(new DOMException('连接超时，请重试。', 'TimeoutError')), 15000);
     reading.promise = (async () => { try {
       if (known) {
-        try { draw(known); fromMemory = true; }
+        try { show(known, path); fromMemory = true; }
         catch { known = null; } // A malformed cached answer must not prevent a fresh retry.
       }
       const data = await Promise.race([apiRemembered(path, { signal: controller.signal }), cancelled]);
       if (destroyed || request !== reading || controller.signal.aborted) return;
-      if (JSON.stringify(data) !== JSON.stringify(known)) draw(data);
+      show(data, path);
       ctx.onLoad?.(data);
       return data;
     } catch (error) {
@@ -629,7 +686,7 @@ export function mountBoard(container, ctx) {
     } finally {
       clearTimeout(timer);
       controller.signal.removeEventListener('abort', onAbort);
-      if (request === reading) { request = null; container.removeAttribute('aria-busy'); }
+      if (request === reading) { request = null; container.removeAttribute('aria-busy'); container.removeAttribute('data-switching'); }
     } })();
     return reading.promise;
   }
@@ -641,6 +698,7 @@ export function mountBoard(container, ctx) {
   };
   const openTip = (tip) => {
     closeTips(tip);
+    tip.classList.add('is-open');
     const wrap = tip.closest('.board-wrap')?.getBoundingClientRect(), box = tip.getBoundingClientRect();
     const height = tip.querySelector('.score-tip-text')?.offsetHeight ?? 0;
     // The first visible row of a folded group opens downward too, so the group's heading stays readable.
@@ -649,8 +707,7 @@ export function mountBoard(container, ctx) {
     while (above?.hidden) above = above.previousElementSibling;
     const underHeading = above?.classList.contains('board-group-head');
     tip.classList.toggle('is-below', Boolean(wrap) && (underHeading ? wrap.bottom - box.bottom > height + 8
-      : box.top - wrap.top < height + 8 && wrap.bottom - box.bottom > box.top - wrap.top));
-    tip.classList.add('is-open');
+      : box.top - Math.max(wrap.top, 60) < height + 8 && wrap.bottom - box.bottom > box.top - wrap.top));
   };
   const onOver = (e) => {
     const tip = e.pointerType === 'mouse' && e.target.closest?.('.score-tip');
@@ -662,7 +719,10 @@ export function mountBoard(container, ctx) {
   };
   const onFocusIn = (e) => { if (e.target.matches?.('[data-score-tip]:focus-visible')) openTip(e.target.parentElement); };
   const onFocusOut = (e) => { if (e.target.matches?.('[data-score-tip]')) e.target.parentElement.classList.remove('is-open'); };
-  const onKey = (e) => { if (e.key === 'Escape') closeTips(); };
+  const onKey = (e) => {
+    if (e.key === 'Escape') closeTips();
+    if (e.key === 'Enter' && !e.isComposing && e.target.matches?.('[data-board-search]') && container.contains(e.target)) locate();
+  };
   const onClick = (e) => {
     const radar = e.target.closest('[data-board-radar]');
     if (radar) return void openRadar(radar.dataset.boardRadar);
@@ -693,13 +753,27 @@ export function mountBoard(container, ctx) {
       location.hash = '#/arena/random';
       return;
     }
+    if (e.target.closest('[data-board-copy]')) {
+      ctx.flushState?.();
+      return void navigator.clipboard?.writeText(location.href).then(() => toast('已复制链接'), () => {});
+    }
+    if (e.target.closest('[data-board-locate]')) return void locate();
+    const column = e.target.closest('[data-board-sort]');
+    if (column) {
+      sort = nextSort(sort, column.dataset.boardSort, column.dataset.boardSort === 'cost');
+      saveState();
+      return void (currentData && draw(currentData));
+    }
     const button = e.target.closest('[data-board-unit]');
-    if (!button || button.dataset.boardUnit === unit) return;
-    unit = button.dataset.boardUnit;
-    costBy = null;
-    store.set(unitKey(), unit);
-    load();
+    if (button && button.dataset.boardUnit !== unit) pickUnit(button.dataset.boardUnit);
   };
+  function pickUnit(next) {
+    unit = chosen = next;
+    for (const button of container.querySelectorAll('[data-board-unit]')) button.setAttribute('aria-pressed', String(button.dataset.boardUnit === unit));
+    costBy = null;
+    store.set(unitKey(ctx, v3), unit);
+    load();
+  }
   const onChange = (e) => {
     if (limitWorks && e.target.matches('[data-board-small]')) {
       showSmallSamples = e.target.checked;
@@ -711,7 +785,7 @@ export function mountBoard(container, ctx) {
     if (e.target.matches('[data-cost-by]')) {
       const by = e.target.value;
       costBy = by === 'harness' || by === 'pair' ? by : null;
-      if (!costBy && by !== unit) { unit = by; store.set(unitKey(), unit); return void load(); }
+      if (!costBy && by !== unit) return void pickUnit(by);
       return void (currentData && draw(currentData));
     }
     const select = e.target.closest('[data-board-filter]');
@@ -727,6 +801,10 @@ export function mountBoard(container, ctx) {
   container.addEventListener('focusout', onFocusOut);
   container.addEventListener('pointerover', onOver);
   container.addEventListener('pointerout', onOut);
+  // The chart is drawn for the width it has, and again once that changes by more than a scrollbar.
+  const unbindChart = ctx.view === 'cost' ? bindChart(container) : null;
+  const onResize = () => { if (drawnWidth && Math.abs(container.clientWidth - drawnWidth) > 24) applyQuery(); };
+  if (unbindChart) globalThis.addEventListener('resize', onResize);
   const loading = load();
   // Amounts and the cost view wait for the server's switch; with it off the board stays as it was.
   // Measured usage is asked for only once amounts are on (app.js loadMetrics lays it onto the works).
@@ -757,11 +835,7 @@ export function mountBoard(container, ctx) {
       }
       return loadRadars();
     },
-    search(value) {
-      text = value;
-      query = value.trim().toLowerCase();
-      applyQuery();
-    },
+    search,
     destroy() {
       destroyed = true;
       request?.controller.abort();
@@ -774,16 +848,22 @@ export function mountBoard(container, ctx) {
       container.removeEventListener('focusout', onFocusOut);
       container.removeEventListener('pointerover', onOver);
       container.removeEventListener('pointerout', onOut);
+      unbindChart?.();
+      globalThis.removeEventListener?.('resize', onResize);
     },
   };
 }
 
+// The control that led to another board (question, domain, view): it is focused again on the new page.
+let returnTo = null;
+
 // The page's views are 综合 plus one per voted category; a task narrows its category's view.
 // A domain narrows 综合 or a category (never a task) and rides as the last part of the address.
 // The curated rankings sit beside them: #/leaderboard/curated (overall) and .../curated/<sectionId>.
-// AI-graded questions are not ranked here.
+// AI-graded questions are not ranked here. The unit, order, search and source filters ride behind the
+// address (?by=&harness=&provider=&sort=&q=), so a copied link opens the same view.
 export function mount(root, ctx) {
-  const guided = globalThis.SAME_PROMPT_CONFIG?.guidedVoting === true;
+  const guided = guidedBuild();
   const tasks = ctx.DATA.tasks.filter(votedTask);
   const tracks = tracksOf(tasks, { alwaysInclude: guided ? ['文学', '静态网页', '建模', '音乐'] : [] });
   const parts = (routeParts(location.hash) ?? []).slice(1);
@@ -792,10 +872,27 @@ export function mount(root, ctx) {
   if (costView) parts.pop();
   const [first = null, second = null] = parts;
   const rankHref = ['#/leaderboard', ...parts.map(encodeURIComponent)].join('/');
-  const setView = (view, replace = false) => {
-    const href = view === 'cost' ? `${rankHref}/cost` : rankHref;
-    if (replace) location.replace(href); else location.hash = href;
+  const query = () => location.hash.split('?')[1] ?? '';
+  const state = Object.fromEntries(new URLSearchParams(query()));
+  let nextState = null, stateTimer;
+  const flushState = () => {
+    clearTimeout(stateTimer);
+    if (!nextState) return;
+    const params = new URLSearchParams(Object.entries(nextState).filter(([, value]) => value));
+    const hash = `${location.hash.split('?')[0]}${params.size ? `?${params}` : ''}`;
+    nextState = null;
+    if (hash !== location.hash) history.replaceState(history.state, '', hash);
   };
+  // Written a moment later: browsers limit how often an address may change while someone types.
+  const onState = (value) => { nextState = value; clearTimeout(stateTimer); stateTimer = setTimeout(flushState, 300); };
+  // Another view, domain or question of this board keeps the reader's unit, filters and search.
+  const go = (href, control = null, replace = false) => {
+    flushState();
+    returnTo = control;
+    const target = query() ? `${href}?${query()}` : href;
+    if (replace) location.replace(target); else location.hash = target;
+  };
+  const setView = (view, replace = false) => go(view === 'cost' ? `${rankHref}/cost` : rankHref, replace ? null : `[data-board-view="${view}"]`, replace);
   const curated = first === 'curated';
   if (curated && second === 'frontend') {
     location.replace('#/leaderboard/curated');
@@ -865,23 +962,35 @@ export function mount(root, ctx) {
       ...sections.map((section) => link(`#/leaderboard/curated/${encodeURIComponent(section.id)}`, sectionGlyph(section), sectionName(section), section.id === sectionId, section.questionCount, sectionOriginal(section))),
     ].join('') : `<a class="side-link" href="#/leaderboard/curated"${curated && !sectionId ? ' aria-current="page"' : ''}>${icon('rank')}${curatedOverallLabel}</a>`}</nav>`;
   };
-  const stat = (label, value) => `<div><dt>${label}</dt><dd>${value}</dd></div>`;
+  const stat = (label, value) => `<div><dt>${label}</dt><dd${Number.isFinite(value) ? ` data-i18n-number="${value}"` : ''}>${value}</dd></div>`;
 
-  let board = null, live = null, destroyed = false, drawn = null, notesScoring = 'null';
+  let board = null, live = null, destroyed = false, drawn = null, notesScoring;
   const onChange = (e) => {
     const select = e.target.closest('[data-board-task]');
-    if (select) location.hash = select.value ? `#/leaderboard/${encodeURIComponent(select.value)}` : domain ? `${base}/${encodeURIComponent(domain)}` : base;
+    if (select) go(select.value ? `#/leaderboard/${encodeURIComponent(select.value)}` : domain ? `${base}/${encodeURIComponent(domain)}` : base, '[data-board-task]');
     const scope = e.target.closest('[data-board-domain]');
-    if (scope) location.hash = scope.value ? `${base}/${encodeURIComponent(scope.value)}` : base;
+    if (scope) go(`${scope.value ? `${base}/${encodeURIComponent(scope.value)}` : base}${costView ? '/cost' : ''}`, '[data-board-domain]');
+  };
+  // Resting on another board in the sidebar reads it ahead, so opening it draws at once.
+  const onOver = (e) => {
+    const link = e.pointerType === 'mouse' && e.target.closest?.('.board-nav-group a');
+    if (!link || link.getAttribute('aria-current')) return;
+    const [, a, b] = routeParts(link.getAttribute('href')) ?? [];
+    const category = tracks.find((x) => x.slug === a)?.name;
+    const scope = a === 'curated' ? { curated: true, sectionId: b } : { category };
+    const path = a === 'backend' ? backendPath(b) : boardPath(scope, unitOf(scope, startsV3(scope)));
+    if (!recall(path)) apiRemembered(path).catch(() => {});
   };
   const onInput = (e) => { if (e.target.matches('[data-board-search]')) board?.search?.(e.target.value); };
   root.addEventListener('change', onChange);
   root.addEventListener('input', onInput);
+  root.addEventListener('pointerover', onOver);
+  const clock = setInterval(() => { for (const time of $$('[data-board-updated]', root)) time.textContent = ago(time.dateTime); }, 30_000);
 
   // Draw the page. A curated view needs the structure first (names, counts, since-date); the others only
   // refresh the curated group of the side nav once it arrives.
   function render(info) {
-    notesScoring = 'null';
+    notesScoring = undefined;
     live?.destroy();
     board?.destroy();
     const tierMeta = isBackend && backendTier ? backendTierMeta(backendTier) : null;
@@ -914,8 +1023,9 @@ export function mount(root, ctx) {
         + stat('权重', tierMeta ? `×${tierMeta.weight}` : '1:2:1:2');
     };
     root.innerHTML = `${ctx.pageStart({ title: '排行榜', section: 'leaderboard', heading: scopeTitle, headingOriginal: Boolean(task), crumbs, description,
+      caption: task ? `<a class="text-link" href="#/${encodeURIComponent(task.id)}">查看这道题的作品${icon('right')}</a>` : '',
       meta: `<dl class="side-stats" data-stats>
-          ${isBackend ? backendStatsHtml() : `${stat('有效比较', !curated && platform.activityReady ? pad(platform.totals.votes) : '—')}${stat('参与者', !curated && platform.activityReady ? pad(platform.totals.voters) : '—')}`}
+          ${isBackend ? backendStatsHtml() : `${stat('有效比较', !curated && platform.activityReady ? platform.totals.votes : '—')}${stat('参与者', !curated && platform.activityReady ? platform.totals.voters : '—')}`}
         </dl>`,
       nav: `<div class="board-nav-groups">
       <section class="board-nav-group">
@@ -936,15 +1046,20 @@ export function mount(root, ctx) {
       </section>` : ''}
     </div>` })}
     <section class="block wrap">
-      <div data-board><p class="muted">正在载入榜单…</p></div>
-      ${musicSection || isBackend ? '' : boardNotes(false, curated ? { since, threshold: 30 } : null, !task)}
+      <div data-board>${boardSkeleton('正在载入榜单…')}</div>
+      <div data-board-notes></div>
     </section>
   ${ctx.pageEnd()}`;
     drawn = info;
+    // On phones each group of boards is one strip: the board on screen is brought into view.
+    for (const link of $$('.board-nav-group [aria-current]', root)) link.parentElement.scrollLeft = link.offsetLeft - link.parentElement.offsetLeft - 60;
     if (isBackend) {
       board = mountBackendBoard($('[data-board]', root), {
         ...ctx,
         tier: backendTier,
+        state,
+        onState,
+        flushState,
         onLoad: (data) => {
           const stats = $('[data-stats]', root);
           if (stats) stats.innerHTML = backendStatsHtml(data);
@@ -965,17 +1080,23 @@ export function mount(root, ctx) {
       toolbar: () => domainSelect + taskSelect(),
       view: costView ? 'cost' : 'rank',
       setView,
+      state,
+      onState,
+      flushState,
       emptyTitle: domain ? `${domain}榜单还在等第一批盲评` : track && !task ? `${track.label}榜单还在等第一批盲评` : undefined,
       onLoad: (data) => live?.update(data),
       onData: (data, { visibleRows }) => {
-        // v3 notes are written from the board's own thresholds.
-        const notes = $('.board-notes', root);
-        if (notes && JSON.stringify(data.scoring ?? null) !== notesScoring) {
-          notesScoring = JSON.stringify(data.scoring ?? null);
-          notes.outerHTML = boardNotes(notes.open, curated ? { since: info?.countingStartedAt, threshold: 30 } : null, !task, data.scoring);
+        // The notes wait for the board, so they never sit above it while it loads; v3 writes them from
+        // the board's own thresholds.
+        const notes = $('[data-board-notes]', root), scoring = JSON.stringify(data.scoring ?? null);
+        if (notes && !musicSection && scoring !== notesScoring) {
+          notesScoring = scoring;
+          notes.innerHTML = boardNotes(Boolean($('details', notes)?.open), curated ? { since: info?.countingStartedAt } : null, !task, data.scoring);
         }
+        if (returnTo) $(returnTo, root)?.focus({ preventScroll: true });
+        returnTo = null;
         const stats = $('[data-stats]', root);
-        if (stats) stats.innerHTML = stat('有效比较', musicSection ? '—' : pad(data.totals.votes)) + stat('参与者', musicSection ? '—' : pad(data.totals.voters)) + stat(data.by === 'model' ? '上榜模型' : '上榜配置', musicSection ? '—' : pad(visibleRows));
+        if (stats) stats.innerHTML = stat('有效比较', musicSection ? '—' : data.totals.votes) + stat('参与者', musicSection ? '—' : data.totals.voters) + stat(data.by === 'model' ? '上榜模型' : '上榜配置', musicSection ? '—' : visibleRows);
       },
     });
     live = watchBoardRefresh(() => board.reload());
@@ -1016,10 +1137,13 @@ export function mount(root, ctx) {
     },
     destroy: () => {
       destroyed = true;
+      clearInterval(clock);
+      clearTimeout(stateTimer);
       live?.destroy();
       board?.destroy();
       root.removeEventListener('change', onChange);
       root.removeEventListener('input', onInput);
+      root.removeEventListener('pointerover', onOver);
     },
   };
 }

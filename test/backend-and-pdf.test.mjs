@@ -190,8 +190,7 @@ test('backend-board renders 1:2:1:2 composite mode, partial rows, unreliable tog
       await composite.ready;
 
       assert.match(requests[0], /leaderboard\/backend$/);
-      assert.match(container.innerHTML, /AGB-Bench v4\.1/);
-      assert.match(container.innerHTML, /权重 1 : 2 : 1 : 2/);
+      assert.match(container.innerHTML, /Total = EZ×1 \+ HD×2 \+ IN×1 \+ AT×2/);
       assert.match(container.innerHTML, /#\/leaderboard\/backend\/ez/);
       assert.match(container.innerHTML, /#\/leaderboard\/backend\/hd/);
       assert.match(container.innerHTML, /#\/leaderboard\/backend\/in/);
@@ -207,6 +206,14 @@ test('backend-board renders 1:2:1:2 composite mode, partial rows, unreliable tog
       assert.match(container.innerHTML, /GLM 5\.4 Low/);
       assert.match(container.innerHTML, /仅测AT/);
       assert.match(container.innerHTML, /class="range backend-range"/);
+
+      // A column heading orders the ranking by that paper; places stay the board's own.
+      const press = new Event('click');
+      Object.defineProperty(press, 'target', { value: { closest: (sel) => (sel === '[data-board-sort]' ? { dataset: { boardSort: 'tokens' } } : null) } });
+      container.dispatchEvent(press);
+      assert.ok(container.innerHTML.indexOf('Canary Model') < container.innerHTML.indexOf('AlphaCoder Pro'));
+      assert.match(container.innerHTML, /<th class="c-tokens" scope="col" aria-sort="ascending">/);
+      assert.match(container.innerHTML, /<td class="c-rank is-top">02<\/td>[^]*?Canary Model/);
 
       // Unchecking the unreliable toggle hides unreliable: true rows.
       const changeEvent = new Event('change');
@@ -240,7 +247,6 @@ test('backend-board renders 1:2:1:2 composite mode, partial rows, unreliable tog
     });
     try {
       await tierBoard.ready;
-      assert.match(tierContainer.innerHTML, /底层系统卷/);
       assert.match(tierContainer.innerHTML, />Go</);
       assert.match(tierContainer.innerHTML, />C</);
       assert.match(tierContainer.innerHTML, /总榜权重 ×2/);

@@ -8,6 +8,7 @@ import { standard } from './featured.js';
 import { variantsOf } from './prompt-variants.js';
 import { locale } from './i18n.js';
 import { pricingInfo } from './platform.js';
+import { redraw } from './board-tools.js';
 import { EXCLUSIONS, PAID_BASIS, PARTS, SOURCES, SYMBOL, artifactOf, convert, costOf, costShown, exclusion, formatDuration, formatMoney, formatTokens,
   median, priceFor, taskMedian, valueOf } from './usage.js';
 
@@ -26,7 +27,7 @@ export function mountTaskUsage(container, ctx) {
   const t = ctx.task;
   const recorded = t.results.filter((r) => r.usage);
   const state = {
-    metric: null, part: 'total', scale: store.get('usage-scale') === 'log' ? 'log' : 'linear', group: 'work', showExcluded: false,
+    metric: null, part: 'total', scale: store.get('usage-scale') === 'log' ? 'log' : 'linear', group: 'work', showExcluded: false, controls: false,
     currency: ['CNY', 'USD'].includes(store.get('usage-currency')) ? store.get('usage-currency') : locale() === 'en' ? 'USD' : 'CNY',
   };
   let pricing = null, shown = false, destroyed = false, tips = 0, query = '';
@@ -158,6 +159,7 @@ export function mountTaskUsage(container, ctx) {
     const id = `usage-tip-${++tips}`;
     return `<li class="usage-row${row.why ? ' is-excluded' : ''}" data-usage-row="${esc([ctx.label(r), ctx.harnessOf(r)?.name].join(' ').toLowerCase())}">
       <a class="usage-link" href="${ctx.viewHref(t, r.id)}" aria-describedby="${id}">${body}</a>
+      <button class="usage-open" type="button" data-usage-open="${esc(r.id)}" aria-expanded="false" aria-controls="${id}">构成明细${icon('next')}</button>
       <span class="usage-tip" role="tooltip" id="${id}">${details(r)}</span></li>`;
   }
 
@@ -273,15 +275,15 @@ export function mountTaskUsage(container, ctx) {
       ${shown && state.metric === 'cost' ? seg('currency', [['CNY', '¥'], ['USD', '$']], state.currency) : ''}`;
     // A question with one record shows that record whole; sorting and a median need more.
     const single = recorded.length === 1 && counted.length === 1;
-    container.innerHTML = `<div class="usage-head"><h2>${shown ? '花费' : '用量'}</h2>
+    redraw(container, `<div class="usage-head"><h2>${shown ? '花费' : '用量'}</h2>
         <p class="usage-lede"><span>${shown ? '这道题的作品生成时用了多少 token、花了多少钱、用了多久。' : '这道题的作品生成时用了多少 token、用了多久。'}</span><span>${single ? '数字由管理员从生成记录实测录入，目前 1 件有记录。' : `数字由管理员从生成记录实测录入，目前 ${recorded.length} 件有记录，${counted.length} 件参与比较。`}</span></p>
         ${shown && pricing?.asOf ? `<p class="usage-basis">按官方标价折算 · 价格表 <span data-i18n-date="${esc(pricing.asOf)}">${esc(pricing.asOf)}</span></p>` : ''}</div>
       ${single ? '' : `<dl class="usage-stats">${counted.length >= 2 ? stats(counted, taskMid) : stat('有记录', count(recorded.length, '件'), counted.length ? '参与比较的不足 2 件' : '都不参与比较')}</dl>`}
       ${single ? card(counted[0].r) : `<div class="usage-toolbar">
         ${recorded.length > 5 ? `<label class="collection-search">${icon('search')}<input type="search" data-usage-search aria-label="搜索模型" placeholder="搜索模型" value="${esc(query)}"></label>` : ''}
         <label class="result-sort">分组<select data-usage-group aria-label="分组">${Object.entries(GROUPS).map(([v, text]) => `<option value="${v}"${v === state.group ? ' selected' : ''}>${text}</option>`).join('')}</select></label>
-        <button class="btn sm usage-display-toggle" type="button" data-usage-display aria-expanded="false" aria-controls="usage-controls">显示${icon('next')}</button>
-        <div class="usage-controls" id="usage-controls">${controls}</div>
+        <button class="btn sm usage-display-toggle" type="button" data-usage-display aria-expanded="${state.controls}" aria-controls="usage-controls">显示${icon('next')}</button>
+        <div class="usage-controls${state.controls ? ' is-open' : ''}" id="usage-controls">${controls}</div>
       </div>
       ${legend}
       ${sorted.length ? `<ol class="usage-rows${state.scale === 'log' ? ' is-log' : ''}">${sorted.map((row) => rowHtml(row, at, mid)).join('')}</ol>
@@ -296,7 +298,7 @@ export function mountTaskUsage(container, ctx) {
         <div><dt>参与比较</dt><dd>只比较单轮生成、没有人工介入的作品${shown ? '，花费还要求模型已定价' : ''}；中位数要有 3 件以上。</dd></div>
         <div><dt>token</dt><dd>由各家分词器计数，跨模型只作参考。缓存读取是每次请求重复读入的上下文，输入是新读入的提示和文件，输出是模型写出的内容，推理包含在输出里。</dd></div>
         <div><dt>作品体量</dt><dd>交付代码的行数和长度（语言题为字数），由程序按同一规则统计全部作品，可以直接比较。</dd></div>
-      </dl></details>`;
+      </dl></details>`);
     applyQuery();
   }
 
@@ -313,10 +315,13 @@ export function mountTaskUsage(container, ctx) {
     }
     const toggle = e.target.closest('[data-usage-display]');
     if (toggle) {
-      const open = toggle.getAttribute('aria-expanded') !== 'true';
-      toggle.setAttribute('aria-expanded', String(open));
-      $('#usage-controls', container)?.classList.toggle('is-open', open);
+      state.controls = !state.controls;
+      toggle.setAttribute('aria-expanded', String(state.controls));
+      $('#usage-controls', container)?.classList.toggle('is-open', state.controls);
     }
+    // Without a pointer to hover, a button under each row unfolds its full record.
+    const more = e.target.closest('[data-usage-open]');
+    if (more) more.setAttribute('aria-expanded', String(more.closest('.usage-row').classList.toggle('is-open')));
   };
   const onInput = (e) => { if (e.target.matches('[data-usage-search]')) { query = e.target.value.trim().toLowerCase(); applyQuery(); } };
   const onChange = (e) => {

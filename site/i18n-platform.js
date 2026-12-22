@@ -1,16 +1,34 @@
 // Exact interface phrases. User content and audit text are excluded at their DOM boundaries.
 const phrases = Object.fromEntries(`
 每 10 分钟更新一次|Updates every 10 minutes
-最近计算|Last calculated
 显示作品少于 5 件的条目|Show entries with fewer than 5 works
-已隐藏 {value} 个作品不足 5 件的条目|Hidden {value} entries with fewer than 5 works
 当前没有作品数达到 5 件的条目|No entries currently have at least 5 works
 勾选「显示作品少于 5 件的条目」可查看已有评分，暂定标记仍保留。|Select “Show entries with fewer than 5 works” to view existing ratings. Provisional labels are retained.
 每个模型或配置在当前榜单范围内至少有 21 场有效比较才显示。默认再隐藏作品少于 5 件的条目，可勾选显示，不能绕过场次门槛。比较少于 30 场仍标为「暂定」。|Each model or configuration needs at least 21 valid comparisons within the current board to appear. Entries with fewer than 5 works are additionally hidden by default; the display option cannot bypass the comparison threshold. Entries with fewer than 30 comparisons remain provisional.
 每个模型或配置在当前榜单范围内至少有 21 场有效比较才显示。比较少于 30 场仍标为「暂定」。|Each model or configuration needs at least 21 valid comparisons within the current board to appear. Entries with fewer than 30 comparisons remain provisional.
-当前范围内至少有 21 场有效比较才显示；21–29 场标为暂定。|At least 21 valid comparisons in the current scope are required to appear; 21–29 comparisons are marked provisional.
-测试计分：这里预览新的 v3 计分，正式榜单仍按现行方法计算。|Trial scoring: this previews the new v3 scoring. The official leaderboard still uses the current method.
 已排名|Ranked
+刚刚更新|Updated just now
+{n} 分钟前更新|Updated {n} min ago
+{n} 小时前更新|Updated {n} h ago
+{n} 天前更新|Updated {n} d ago
+v3 测试计分|v3 trial scoring
+这里预览新的 v3 计分，正式榜单仍按现行方法计算。|This previews the new v3 scoring. The official leaderboard still uses the current method.
+测试计分|Trial scoring
+已隐藏 {n} 条|{n} hidden
+真实水平约 95% 可能在 {low}–{high} 分|About 95% likely to be between {low} and {high}
+在榜单中定位|Show in ranking
+查看这道题的作品|View works for this question
+复制链接|Copy link
+查看合成总榜|View composite board
+数据日期|Data from
+灰测环境|Canary
+焦点|Focus
+V3旧版转算|V3-converted
+仅测AT|AT only
+超时熔断|Timed out
+严重爆diff|Far too large a diff
+核心引擎未改动|Core engine untouched
+仅改init|Only init changed
 总 token|Total tokens
 生成耗时|Generation time
 请求次数|Requests
@@ -132,7 +150,10 @@ token 由各家分词器计数，跨模型只作参考；缓存读取是重复�
 前沿线|Frontier line
 前沿路径|Frontier path
 从零花费起|From zero cost
-花费图仍在试行，全部按暂定看待。评分来自全部有效比较，花费只来自管理员实测的作品，两者各自独立。|The cost chart is a trial; treat all of it as provisional. Scores come from all valid comparisons and cost only from works measured by administrators; the two are independent.
+花费图仍在试行，全部按暂定看待。评分来自全部有效比较，花费只来自管理员实测的作品，两者各自独立。前沿上的条目，没有别的条目既更便宜又评分更高。|The cost chart is a trial; treat all of it as provisional. Scores come from all valid comparisons and cost only from works measured by administrators; the two are independent. No other entry is both cheaper and rated higher than an entry on the frontier.
+点图上的圆点，或选中图后按左右方向键，查看每个条目。|Tap a dot, or focus the chart and use the left and right arrow keys, to read each entry.
+花费倍数（对数刻度）→ 更贵|Cost multiple (log scale) → costs more
+单件中位花费 → 更贵|Median cost per work → costs more
 当前筛选下有评分且样本足够的条目不足两个，暂不作图。|Fewer than two rated entries with enough records under these filters, so no chart yet.
 Harness 没有评分，这里只按花费倍数排序。|Harnesses have no score, so they are sorted by cost multiple only.
 模型 + Harness 没有评分，这里只按花费倍数排序。|Model + Harness pairs have no score, so they are sorted by cost multiple only.
@@ -147,8 +168,8 @@ Harness 没有评分，这里只按花费倍数排序。|Harnesses have no score
 无评分|No score
 同题中位|Question median
 评分 ↑|Score ↑
-花费倍数（对数刻度，同题中位 = 1×）→ 更贵|Cost multiple (log scale, question median = 1×) → dearer
-单件中位花费（对数刻度）→ 更贵|Median cost per work (log scale) → dearer
+花费倍数（对数刻度，同题中位 = 1×）→ 更贵|Cost multiple (log scale, question median = 1×) → costs more
+单件中位花费（对数刻度）→ 更贵|Median cost per work (log scale) → costs more
 花费列：各题花费 ÷ 同题中位的几何平均，以及单件花费中位；件数是管理员实测的件数，不是「作品」列的全部作品。按官方标价折算，名次仍按评分。|Cost column: the geometric mean of each work's cost ÷ its question median, and the median cost per work. Counts are works measured by administrators, not all works in the Works column. Official list prices; ranks still follow the score.
 搜索结果|Search results
 未覆盖全部大类|Not in every category
@@ -166,7 +187,8 @@ Harness 没有评分，这里只按花费倍数排序。|Harnesses have no score
 权重|Weights
 每票按投票时的身份取基础权重，同一投票者对同一模型超过 20 场后递减。胜平负和实际胜率是原始票数。|Each vote takes a base weight from the voter's status at the time of voting, tapering after 20 comparisons by the same voter for the same model. Wins, ties, losses and the actual win rate are raw vote counts.
 各类型（写作 / 设计 / 三维）只统计该类题目，选择具体题目时只统计这道题。比较本身始终发生在同一道题之内。|Each category (Writing / Design / 3D) counts only its own questions; a selected question counts only itself. Every comparison takes place within one question.
-综合榜把三维、设计、写作三张分类榜的分数等权平均。各类都达标的才排名，其余列在下方并显示各类名次。|The overall board averages the 3D, Design and Writing category scores with equal weights. Only entries qualified in every category are ranked; the rest are listed below with their category ranks.
+按服务商筛选榜单|Filter leaderboard by service provider
+综合榜把三维、设计、语言三张分类榜的分数等权平均。各类都达标的才排名，其余列在下方并显示各类名次。|The overall board averages the 3D, Design and Language category scores with equal weights. Only entries qualified in every category are ranked; the rest are listed below with their category ranks.
 更新|Updates
 每 10 分钟计算一次，新投票将在下一次更新时计入。|Rankings are calculated every 10 minutes. New votes appear in the next update.
 列表分页|List pagination
@@ -250,7 +272,6 @@ Harness 没有评分，这里只按花费倍数排序。|Harnesses have no score
 精选榜|Curated rankings
 入榜|Qualification
 来源筛选后，仍须为已收录且非暂定的模型才能入榜。|After source filtering, models must still be registered and non-provisional to qualify.
-入榜同时要求模型与当前配置各有至少 21 场有效比较。|Both the model and the current configuration need at least 21 valid comparisons to qualify.
 先以这些题目重算「按模型」榜，只允许已收录且非暂定的模型入榜；「按配置」沿用相同的模型资格。来源筛选后也按筛选内的模型比较数判断。有效对手的比较仍参与计分。|Model rankings are recalculated within these tasks. Only registered, non-provisional models qualify, including in configuration view. Source filters also apply to model qualification. Valid comparisons against all opponents remain in the fit.
 后端尚未支持精选榜，请更新后端后重试|The backend does not support curated rankings yet. Update it and retry.
 前端|Frontend
@@ -817,6 +838,8 @@ const dynamic = Object.fromEntries(`
 {value} / 件 · {count} 件|{value} per work · {count} works
 至少 8 个配置各有 5 件以上计入记录后开放。目前 {count} 个配置达到，管理员已实测 {n} 件作品。在那之前，可以在各题的「花费」视图里直接比较。|Opens once 8 configurations have at least 5 counted records each. {count} configurations qualify so far, and administrators have measured {n} works. Until then, compare on each question's Cost view.
 评分与花费散点图，前沿 {count} 个|Score against cost scatter, {count} on the frontier
+花费 {value}|Cost {value}
+评分 {value}|Score {value}
 {value} 道题|{value} questions
 第 {count}|#{count}
 {count} 道题，不足 {n} 道|Too few questions ({count};\u00a0needs\u00a0{n})
@@ -828,16 +851,13 @@ const dynamic = Object.fromEntries(`
 混合池参考分，不参与综合排名；投票 ±{value}|Pooled reference score, not part of the overall ranking; votes ±{value}
 投票 ±{value}，换题 ±{value2}|Votes ±{value}, question variation ±{value2}
 投票 ±{value}|Votes ±{value}
-当前范围内至少有 {value} 场有效比较才显示；{value2}–{value3} 场标为暂定。|At least {value} valid comparisons in the current scope are required to appear; {value2}–{value3} comparisons are marked provisional.
 {value} 次有效比较 · {value2} 位参与者 · {value3} 个模型排名|{value} valid comparisons · {value2} participants · {value3} ranked models
 {value} 次有效比较 · {value2} 位参与者 · {value3} 个配置排名|{value} valid comparisons · {value2} participants · {value3} ranked configurations
-{value} 次有效比较 · {value2} 位参与者 · {value3} 个模型排名 · 仅统计两件作品来源都符合筛选的比较|{value} valid comparisons · {value2} participants · {value3} ranked models · Only comparisons where both works match the source filters are included
-{value} 次有效比较 · {value2} 位参与者 · {value3} 个配置排名 · 仅统计两件作品来源都符合筛选的比较|{value} valid comparisons · {value2} participants · {value3} ranked configurations · Only comparisons where both works match the source filters are included
-名次下的小字是 {value}% 的名次范围，只有一个可能名次时不写。分数后的 ± 同时算了投票的随机性和换题的波动（换题按 {value2} 分估计），悬停分数可看两部分各有多大。横条颜色越接近朱红，在本榜的位置越高；比较少于 {value3} 次的标为「暂定」。|The small figures under a rank are its {value}% rank range, omitted when only one rank is possible. The ± after a score covers both vote randomness and question-to-question variation (estimated at {value2} points); hover over a score to see each part. The closer a bar is to vermilion, the higher it sits on this board. Entries with fewer than {value3} comparisons are provisional.
-名次下的小字是 {value}% 的名次范围，只有一个可能名次时不写。分数后的 ± 是投票随机性的范围，单题榜不加换题的波动。横条颜色越接近朱红，在本榜的位置越高；比较少于 {value2} 次的标为「暂定」。|The small figures under a rank are its {value}% rank range, omitted when only one rank is possible. The ± after a score covers vote randomness; single-question boards add no question-to-question variation. The closer a bar is to vermilion, the higher it sits on this board. Entries with fewer than {value2} comparisons are provisional.
+名次下的小字是 {value}% 的名次范围，只有一个可能名次时不写。分数后的 ± 同时算了投票的随机性和换题的波动（换题按 {value2} 分估计），悬停分数可看两部分各有多大。横条上的圆点越靠右，在本榜的位置越高；比较少于 {value3} 次的标为「暂定」。|The small figures under a rank are its {value}% rank range, omitted when only one rank is possible. The ± after a score covers both vote randomness and question-to-question variation (estimated at {value2} points); hover over a score to see each part. The further right the dot on the bar, the higher the position. Entries with fewer than {value3} comparisons are provisional.
+名次下的小字是 {value}% 的名次范围，只有一个可能名次时不写。分数后的 ± 是投票随机性的范围，单题榜不加换题的波动。横条上的圆点越靠右，在本榜的位置越高；比较少于 {value2} 次的标为「暂定」。|The small figures under a rank are its {value}% rank range, omitted when only one rank is possible. The ± after a score covers vote randomness; single-question boards add no question-to-question variation. The further right the dot on the bar, the higher the position. Entries with fewer than {value2} comparisons are provisional.
 分类榜和领域榜上，至少 {value} 场、{value2} 道题，比较最多的一道题不超过 {value3}%，有效投票者至少 {value4} 人才排名；单题榜不看题数。满 {value5} 场但没有达标的列入「观察区」，并写明原因。|On category and domain boards, an entry is ranked with at least {value} comparisons over {value2} questions, no single question above {value3}% of its comparisons, and at least {value4} effective voters; single-question boards ignore the question count. Entries with {value5} comparisons that do not qualify go to the watch list with the reason.
 至少 {value} 场、有效投票者至少 {value2} 人才排名，单题榜不看题数。满 {value3} 场但没有达标的列入「观察区」，并写明原因。|An entry is ranked with at least {value} comparisons and {value2} effective voters; single-question boards ignore the question count. Entries with {value3} comparisons that do not qualify go to the watch list with the reason.
-综合榜把三维、设计、写作三张分类榜的分数按 {value} 加权平均。各类都达标的才排名，其余列在下方并显示各类名次。|The overall board averages the 3D, Design and Writing category scores with weights {value}. Only entries qualified in every category are ranked; the rest are listed below with their category ranks.
+综合榜把三维、设计、语言三张分类榜的分数按 {value} 加权平均。各类都达标的才排名，其余列在下方并显示各类名次。|The overall board averages the 3D, Design and Language category scores with weights {value}. Only entries qualified in every category are ranked; the rest are listed below with their category ranks.
 第 {value} / {value2} 页 · 共 {value3} 项|Page {value} / {value2} · {value3} items
 全选当前页（{value} 件）|Select this page ({value} works)
 全选当前页（{value} 道）|Select this page ({value} questions)

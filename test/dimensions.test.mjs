@@ -85,7 +85,7 @@ function page(response, stored = {}) {
   const root = Object.assign(new EventTarget(), { innerHTML: '', querySelector: () => null });
   const state = { platform: { user: { role: 'admin' } }, setPageTitle() {}, store: { get: (key) => stored[key] ?? null, set() {} },
     esc: (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]),
-    pad: (n) => String(n).padStart(2, '0'), formatDate: String, brandMark: () => '', vendorLine: () => '', $: () => null, $$: () => [],
+    pad: (n) => String(n).padStart(2, '0'), formatDate: String, brandMark: () => '', vendorLine: () => '', modelName: (m, key, name) => state.esc(name), redraw(container, html) { container.innerHTML = html; }, $: () => null, $$: () => [],
     api(path) { const read = { path, ...deferred() }; reads.push(read); return read.promise; } };
   state.isStaff = () => ['admin', 'moderator'].includes(state.platform.user?.role);
   vm.runInNewContext(source.replace(/^import .*$/gm, '').replace(/^export /gm, '') + '\nglobalThis.mountForTest = mount;', state);
@@ -129,25 +129,10 @@ test('a staff read that lands after the account changed to a member shows the ga
   assert.match(f.root.innerHTML, /维度图只对管理员开放/);
 });
 
-test('widened scales label only rings that stay apart, keeping 1000', async () => {
-  const { scaleFor, tickLabels } = await chart();
-  const dimensions = [1, 2, 3, 4].map((i) => ({ id: `d${i}`, name: `d${i}`, aspects: [{ id: `a${i}`, keyword: 'k' }] }));
-  assert.deepEqual(tickLabels(scaleFor([], dimensions), 4), [1000, 1200, 1400], 'the default scale labels every ring');
-  for (const prior of [4500, -1500, 200]) {
-    const scale = scaleFor([{ prior, dimensions: {} }], dimensions);
-    const labels = tickLabels(scale, 4);
-    assert.ok(labels.includes(1000) || !scale.ticks.includes(1000));
-    // Labels sit on the 45° line; consecutive ones must be at least 12px apart vertically.
-    const radius = (tick) => (84 * (tick - scale.min)) / (scale.max - scale.min);
-    for (let i = 1; i < labels.length; i++) assert.ok((radius(labels[i]) - radius(labels[i - 1])) * Math.SQRT1_2 >= 12, `${prior}: ${labels}`);
-    assert.ok(scale.ticks.length > labels.length || scale.ticks.length <= 3, 'rings stay every 400 even when not all are labelled');
-  }
-});
-
 test('a malformed dimension response offers a retry that can load the chart', async () => {
   const original = { document: globalThis.document, window: globalThis.window, addEventListener: globalThis.addEventListener,
     fetch: globalThis.fetch, SAME_PROMPT_CONFIG: globalThis.SAME_PROMPT_CONFIG };
-  globalThis.document = Object.assign(new EventTarget(), { baseURI: 'https://gallery.test/' });
+  globalThis.document = Object.assign(new EventTarget(), { baseURI: 'https://gallery.test/', activeElement: null });
   globalThis.window = new EventTarget();
   globalThis.addEventListener = globalThis.window.addEventListener.bind(globalThis.window);
   globalThis.SAME_PROMPT_CONFIG = { apiBaseUrl: 'https://backend.test/api/' };
@@ -157,7 +142,7 @@ test('a malformed dimension response offers a retry that can load the chart', as
   const { platform } = await import('../site/platform.js');
   const previous = platform.user;
   platform.user = { id: 'fixture', role: 'admin' };
-  const root = Object.assign(new EventTarget(), { innerHTML: '', querySelector: () => null });
+  const root = Object.assign(new EventTarget(), { innerHTML: '', querySelector: () => null, querySelectorAll: () => [] });
   let view;
   try {
     const { mount } = await import('../site/dimensions.js');

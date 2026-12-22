@@ -54,6 +54,9 @@ test('rankings wait for the server update time, coalesce reads, and stop after l
     assert.equal(calls, 0, 'focus and network events do not turn the board into a live feed');
     live.update({ nextUpdateAt: new Date(120_000).toISOString() });
     assert.equal(delay, 120_000, 'join the shared snapshot deadline instead of starting a new ten-minute window');
+    live.update({ nextUpdateAt: new Date(-5_000).toISOString() });
+    assert.equal(delay, 60_000, 'a deadline already past waits a minute instead of reading every second');
+    live.update({ nextUpdateAt: new Date(120_000).toISOString() });
     now = 120_000;
     const first = tick();
     globalThis.window.dispatchEvent(new Event('focus'));
