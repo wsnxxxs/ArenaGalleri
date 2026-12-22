@@ -28,7 +28,7 @@ import { boostOrder, boostedWorks } from './work-boost.js';
 import { downloadReference, linkReferences, referenceSheet, useReferenceViewer } from './references.js';
 import { CATEGORIES, aiJudged, aiScoreOf, benchmarkTask, catalogQuestionsForBuild, categoryLabel, categoryOf, createQuestionSearch, domainList, domainsIn, domainsOf, subcategoriesOf, subcategoryOf, tracksOf, votedTask } from './categories.js';
 import { BACKEND_TIERS, backendTierMeta } from './backend-board.js';
-import { textMatches } from './match.js';
+import { sameName, textMatches } from './match.js';
 import { modelResolver } from './models.js';
 import { popularQuestions, recommendQuestions } from './question-recommendations.js';
 import { createWorkControls, workFrameUrl } from './work-controls.js';
@@ -501,6 +501,11 @@ const sourceLine = (r) => {
 const sourceHtml = (r) => [harnessOf(r)?.name ? `<span data-i18n-ignore>${esc(harnessOf(r).name)}</span>` : '', providerOf(r)?.name ? `<span>${esc(providerOf(r).name)}</span>` : ''].filter(Boolean).join(' · ');
 const sourceKey = (r, field, nameField) => r[field] ? `id:${r[field]}` : r[nameField] ? `name:${r[nameField]}` : 'unset';
 const label = (r) => (r.effort ? `${modelOf(r).name} · ${r.effort}` : modelOf(r).name);
+// Most uploads are titled with nothing but their model's name, which every label already says.
+const ownTitle = (r) => (sameName(r.title, label(r), modelOf(r).name) ? '' : r.title);
+const workName = (r) => [label(r), ownTitle(r)].filter(Boolean).join(' — ');
+// A registered model's own page: all its works, grouped by question (model-page.js).
+const modelHref = (id) => `${LIBRARY.href}/models/${encodeURIComponent(id)}`;
 // Works outside the blind test (multi-turn or with human help) say so on their card.
 const INTERVENTION_TEXT = { 'prompt-guided': '人工提示与指导', 'code-edited': '人工修改了代码' };
 const generationBadges = (r) => standard(r) ? '' : `${r.generationMode === 'multi-turn' ? '<span class="badge" title="多轮生成 · 只展示，不参与盲评">多轮</span>' : ''}${INTERVENTION_TEXT[r.humanIntervention] ? `<span class="badge" title="${INTERVENTION_TEXT[r.humanIntervention]} · 只展示，不参与盲评">人工介入</span>` : ''}`;
@@ -665,6 +670,7 @@ function header(crumbs = [], showPreviewSetting = false, current = '', { notice 
       <div class="topbar-island topbar-dock">
         ${nav}
         ${hasNav ? '<span class="topbar-sep" aria-hidden="true"></span>' : ''}
+        <button class="icon-btn quick-open" type="button" data-quick-search aria-label="快速搜索" aria-haspopup="dialog" title="快速搜索（${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl+K'}）">${icon('search')}</button>
         ${platform.available ? '' : ext(DATA.repo, 'GitHub', 'topbar-link topbar-github')}
         ${languageButton()}${themeButton()}
         ${cta}
@@ -944,17 +950,16 @@ function renderLibrary(scopes = [], fresh = true) {
     if (!modelsByVendor.has(vendor)) modelsByVendor.set(vendor, []);
     modelsByVendor.get(vendor).push(model);
   }
-  // The index lists verified works.
-  const catalogued = results.filter(({ r }) => r.status === 'verified');
-  const modelQuestions = new Map();
-  for (const { t, r } of catalogued) {
-    const id = registeredOf(r);
+  // The index counts verified works, as a model's own page does.
+  const modelCounts = new Map();
+  for (const { t, r } of results) {
+    const id = r.status === 'verified' && registeredOf(r);
     if (!id) continue;
-    if (!modelQuestions.has(id)) modelQuestions.set(id, new Map());
-    const questions = modelQuestions.get(id);
-    if (!questions.has(t.id)) questions.set(t.id, { task: t, works: [] });
-    questions.get(t.id).works.push(r);
+    if (!modelCounts.has(id)) modelCounts.set(id, { questions: new Set(), works: 0 });
+    modelCounts.get(id).questions.add(t.id);
+    modelCounts.get(id).works++;
   }
+  for (const models of modelsByVendor.values()) models.sort(byVersion);
   const vendors = [...modelsByVendor.keys()].sort(byName);
   if (!vendors.includes(homeState.vendor)) homeState.vendor = '';
   // Only models with an answer can narrow the question list.
@@ -976,32 +981,15 @@ function renderLibrary(scopes = [], fresh = true) {
   const modelToolbar = `<div class="collection-toolbar">${searchControl('model', '搜索模型或厂商', homeState.modelQuery)}<div class="toolbar-actions">
     ${selectControl('model-vendor', '按厂商筛选', option('', `全部厂商（${vendors.length}）`, !homeState.vendor) + vendors.map((v) => option(v, `${v}（${modelsByVendor.get(v).length}）`, v === homeState.vendor)).join(''))}
   </div></div>`;
-  const modelContent = (id) => {
-    const m = MODELS.get(id);
-    const questions = [...(modelQuestions.get(id)?.values() ?? [])].sort((a, b) => byName(a.task.title, b.task.title));
-    return `${questions.map(({ task: t, works: answers }) => `<section class="dir-question" data-dir-question="${esc(t.id)}">
-            <header class="dir-question-head"><a class="dir-question-title" href="${taskHref(t)}"><span class="dir-question-label">题目</span><span data-i18n-ignore>${esc(t.title)}</span></a><span class="dir-question-count">${answers.length} 件作品</span></header>
-            <ul class="dir-works">${answers.map((r) => `<li><a href="${viewHref(t, r.id)}"><span class="dir-work-title" data-i18n-ignore>${esc(r.title)}</span><span class="dir-work-badges">${resultBadges(r)}</span>${icon('next')}</a></li>`).join('')}</ul>
-          </section>`).join('')}${m.brandUrl ? `<a class="dir-brand-source" href="${esc(m.brandUrl)}" target="_blank" rel="noopener">模型官网${icon('arrow')}</a>` : ''}`;
-  };
-  const modelRows = () => vendors.map((vendor) => [vendor, modelsByVendor.get(vendor)]).map(([vendor, models]) => {
-    const works = models.reduce((sum, model) => sum + [...(modelQuestions.get(model.id)?.values() ?? [])].reduce((count, question) => count + question.works.length, 0), 0);
-    const items = models.map((m) => {
-      const questions = modelQuestions.get(m.id);
-      const workCount = [...(questions?.values() ?? [])].reduce((sum, question) => sum + question.works.length, 0);
-      return `<li class="dir-model" data-dir-model="${esc([m.name, ...(m.aliases ?? []), m.vendorNote ?? '', vendor].join(' '))}" data-dir-model-id="${esc(m.id)}" data-dir-work-count="${workCount}">
-        <details class="dir-model-detail">
-          <summary class="dir-model-summary">${brandMark(m)}
-            <span class="dir-model-body"><b class="dir-model-name" data-i18n-ignore>${esc(m.name)}</b>${m.vendorNote ? `<span class="dir-model-note">${esc(m.vendorNote)}</span>` : ''}<span class="dir-model-meta">${questions?.size ?? 0} 道题目 · ${workCount} 件作品</span></span>
-            <span class="dir-model-toggle"><span class="dir-when-closed">查看作品</span><span class="dir-when-open">收起</span>${icon('next')}</span>
-          </summary>
-          <div class="dir-model-content"></div>
-        </details>
-      </li>`;
-    }).join('');
+  const modelRows = () => vendors.map((vendor) => {
+    const models = modelsByVendor.get(vendor);
     return `<section class="dir-row" data-dir-vendor="${esc(vendor)}">
-      <header class="dir-vendor"><h3>${esc(vendor)}</h3><p data-dir-vendor-count>${models.length} 个模型 · ${works} 件作品</p></header>
-      <ul class="dir-models">${items}</ul>
+      <header class="dir-vendor"><h3>${esc(vendor)}</h3><p data-dir-vendor-count></p></header>
+      <ul class="dir-models">${models.map((m) => {
+        const { questions, works } = modelCounts.get(m.id);
+        return `<li data-dir-model="${esc([m.name, ...(m.aliases ?? []), m.vendorNote ?? '', vendor].join(' '))}" data-dir-work-count="${works}"><a class="dir-model" href="${modelHref(m.id)}">${brandMark(m)}
+          <span class="dir-model-body"><b class="dir-model-name" data-i18n-ignore>${esc(m.name)}</b>${m.vendorNote ? `<span class="dir-model-note">${esc(m.vendorNote)}</span>` : ''}<span class="dir-model-meta">${questions.size} 道题目 · ${works} 件作品</span></span>${icon('next')}</a></li>`;
+      }).join('')}</ul>
     </section>`;
   }).join('');
   let modelsMounted = false;
@@ -1014,7 +1002,7 @@ function renderLibrary(scopes = [], fresh = true) {
         <div class="task-list">${newCard}${taskCards || (newCard ? '' : '<p class="muted">还没有题目。</p>')}</div>
         <div class="board-empty" data-home-empty hidden><h3>没有找到这道题</h3><p>${platform.available ? '换个关键词或筛选条件，或者把它发起成一道新题。' : '换个关键词或筛选条件，或浏览全部题目。'}</p><div class="board-empty-actions"><button class="btn" data-home-reset>清除筛选</button>${platform.available ? `<a class="btn primary" href="#/new">${icon('plus')}发起题目</a>` : ''}</div></div>
       </section>
-      <section data-home-panel="models" hidden><div class="collection-heading"><div class="collection-title"><h2 id="h-models">模型索引</h2><span data-model-count>${modelsByVendor.size} 家厂商 · ${exhibited.length} 个模型</span></div><span class="collection-caption">展开模型，按题目查看作品</span></div>
+      <section data-home-panel="models" hidden><div class="collection-heading"><div class="collection-title"><h2 id="h-models">模型索引</h2><span data-model-count>${modelsByVendor.size} 家厂商 · ${exhibited.length} 个模型</span></div><span class="collection-caption">选一个模型，按题目查看它的作品</span></div>
         ${modelToolbar}<div class="dir-rows"></div>
         <div class="board-empty" data-model-empty hidden><h3>没有找到这个模型</h3><p>换个关键词，或查看全部厂商。</p><div class="board-empty-actions"><button class="btn" data-model-reset>清除筛选</button></div></div></section>
       ${footer()}
@@ -1215,15 +1203,6 @@ function renderLibrary(scopes = [], fresh = true) {
     if (event.target.closest('[data-home-unanswered]')) homeState.unanswered = !homeState.unanswered;
     if (category || subBtn || domain || view || event.target.closest('[data-home-reset], [data-model-reset], [data-recommend-refresh], [data-home-unanswered]')) reflow();
   };
-  root.addEventListener('toggle', (event) => {
-    const detail = event.target;
-    if (!detail.matches('.dir-model-detail') || !detail.open) return;
-    const content = $('.dir-model-content', detail);
-    if (content.dataset.mounted) return;
-    content.innerHTML = modelContent(detail.closest('[data-dir-model-id]').dataset.dirModelId);
-    content.dataset.mounted = '1';
-    settleImages();
-  }, { capture: true, signal: controller.signal });
   filter();
   window.addEventListener('localechange', () => { search = createQuestionSearch(); filter(); }, { signal: controller.signal });
   window.addEventListener('curatedselectionchange', () => { if (homeState.view === 'tasks') reflow(); }, { signal: controller.signal });
@@ -1300,7 +1279,7 @@ function renderLibrary(scopes = [], fresh = true) {
 }
 
 // ---- task -----------------------------------------------------------------------------
-const taskState = { task: null, cond: null, vendor: '', harness: '', provider: '', query: '', picks: [], promptVariant: null, promptOpener: null, variants: new Map(), open: new Set(), view: store.get('task-view') === 'family' ? 'family' : 'featured' };
+const taskState = { task: null, cond: null, vendor: '', harness: '', provider: '', query: '', picks: [], shown: null, promptVariant: null, promptOpener: null, variants: new Map(), open: new Set(), view: store.get('task-view') === 'family' ? 'family' : 'featured' };
 const selectedVariant = (t) => variantsOf(t).find((variant) => variant.id === taskState.promptVariant);
 const selectedPrompt = (t) => selectedVariant(t)?.prompt ?? t.prompt;
 // Each model leads with one work (per review group); its other works follow, folded until opened.
@@ -1336,10 +1315,10 @@ function gatherFolds(results) {
   return [...folds.values()].flat();
 }
 const displayedResults = (t, lead = coverLead(t)) => gatherFolds(boostOrder(foldOrder(t, groupVariantResults(t, sortedResults(t), taskState.variants), lead), { sort: resultSort, vendorOf }));
-function resultVariantButtons(t, r, pane = null) {
+function resultVariantButtons(t, r, inPane = false) {
   const choices = variantChoices(t, r);
   if (!choices.length) return '';
-  return `<div class="seg result-variants" role="group" aria-label="${esc(label(r))}的提示词版本">${choices.map((choice) => `<button ${pane === null ? 'data-result-variant' : `data-pane-variant="${pane}"`} data-variant-result="${esc(choice.result?.id ?? '')}" aria-pressed="${choice.id === r.promptVariant}"${choice.result ? '' : ' disabled title="这版结果尚未收录"'}><span data-i18n-ignore>${esc(choice.label)}</span></button>`).join('')}</div>`;
+  return `<div class="seg result-variants" role="group" aria-label="${esc(label(r))}的提示词版本">${choices.map((choice) => `<button ${inPane ? 'data-pane-variant' : 'data-result-variant'} data-variant-result="${esc(choice.result?.id ?? '')}" aria-pressed="${choice.id === r.promptVariant}"${choice.result ? '' : ' disabled title="这版结果尚未收录"'}><span data-i18n-ignore>${esc(choice.label)}</span></button>`).join('')}</div>`;
 }
 let resultPreviews = null;
 let previewVersion = 0;
@@ -1546,7 +1525,7 @@ function resultCard(t, r, coverWork) {
       ${resultVariantButtons(t, r)}
       <p class="result-model">${brandMark(m, 'brand-mark sm')}<b><span data-i18n-ignore>${esc(m.name)}</span></b>${resultBadges(r)}${aiJudged(t) ? aiScoreBadge(r) : ''}${platform.featured?.[t.id]?.models?.[modelKey(r)] === r.id ? '<span class="badge featured-badge" title="盲评票选出的代表作">代表作</span>' : ''}${statusBadge(r.status, { reason: r.reason })}</p>
       ${lead ? `<p class="lead-why">${t.cover === coverWork.id ? '管理员指定的本题封面' : platform.featured?.[t.id]?.cover === coverWork.id ? '盲评票选的代表作' : '本题封面作品 · 盲评票数足够后改由票选决定'}</p>` : ''}
-      <h3><a href="${viewHref(t, r.id)}"><span data-i18n-ignore>${esc(r.title)}</span>${icon('arrow')}</a></h3>
+      ${ownTitle(r) ? `<h3><a href="${viewHref(t, r.id)}"><span data-i18n-ignore>${esc(r.title)}</span>${icon('arrow')}</a></h3>` : ''}
       <p class="result-by">${guidedTrial() ? authorEntryHtml(r, { className: 'result-author', avatarClass: 'result-avatar' }) : `<span data-i18n-ignore>${esc(authorName(r))}</span>`} <span>发布</span>${sourceLine(r) || r.tool ? ` · ${sourceLine(r) ? sourceHtml(r) : `<span data-i18n-ignore>${esc(r.tool)}</span>`}` : ''}${r.addedAt ? ` · <span data-i18n-date="${esc(r.addedAt)}">${formatDate(r.addedAt)}</span>` : ''}</p>${cardUsage(r)}
       ${r.status === 'questioned' && r.reason ? `<p data-i18n-ignore class="result-reason">${icon('alert')}<span>${esc(r.reason)}</span></p>` : ''}
       <div class="result-foot">
@@ -1593,7 +1572,8 @@ function hasLineage(t) {
 const familyShown = (t) => taskState.view === 'family' && hasLineage(t);
 // Many models have no release month, so versions follow the name with its numbers read as numbers:
 // a product line stays together and runs Gemini 3.1 → 3.7 → 3.8 → 4.x, then each effort low to max.
-const lineage = (a, b) => modelOf(a).name.localeCompare(modelOf(b).name, 'en', { numeric: true, sensitivity: 'base' }) || effortRank(a) - effortRank(b);
+const byVersion = (a, b) => a.name.localeCompare(b.name, 'en', { numeric: true, sensitivity: 'base' });
+const lineage = (a, b) => byVersion(modelOf(a), modelOf(b)) || effortRank(a) - effortRank(b);
 function familyView(t) {
   const coverWork = coverLead(t);
   const shown = displayedResults(t, coverWork);
@@ -1658,12 +1638,15 @@ function showCardUsage(t) {
     if (line) $('.result-by', card)?.insertAdjacentHTML('afterend', line);
   }
 }
+// Filters, chosen works and the prompt version belong to one question; another one starts clean.
+function enterTask(t) {
+  if (taskState.task === t.id) return;
+  Object.assign(taskState, { task: t.id, vendor: '', harness: '', provider: '', query: '', picks: [], shown: null, promptVariant: variantsOf(t)[0]?.id, promptOpener: null, variants: new Map(), open: new Set() });
+  document.body.classList.remove('has-prompt-modal');
+  taskScores = new Map();
+}
 function renderTask(t) {
-  if (taskState.task !== t.id) {
-    Object.assign(taskState, { task: t.id, vendor: '', harness: '', provider: '', query: '', picks: [], promptVariant: variantsOf(t)[0]?.id, promptOpener: null, variants: new Map(), open: new Set() });
-    document.body.classList.remove('has-prompt-modal');
-    taskScores = new Map();
-  }
+  enterTask(t);
   taskState.cond = t.conditions.some((c) => c.id === taskState.cond) ? taskState.cond : t.conditions[0]?.id;
   const vendorCounts = new Map();
   for (const r of t.results) vendorCounts.set(vendorOf(r), (vendorCounts.get(vendorOf(r)) ?? 0) + 1);
@@ -1877,7 +1860,7 @@ function renderTask(t) {
     }
     const pick = e.target.closest('[data-pick], [data-unpick]');
     if (pick) togglePick(t, pick.dataset.pick ?? pick.dataset.unpick);
-    if (e.target.closest('[data-clear-picks]')) { taskState.picks = []; syncPicks(t); }
+    if (e.target.closest('[data-clear-picks]')) clearPicks();
     const cond = e.target.closest('[data-cond]');
     if (cond) {
       taskState.cond = cond.dataset.cond;
@@ -1892,7 +1875,7 @@ function renderTask(t) {
     const gal = e.target.closest('[data-gallery]');
     if (gal) {
       const r = t.results.find((x) => x.id === gal.dataset.gallery);
-      lightbox.open(r.gallery.map((g) => ({ src: versionedMedia(g.src), title: g.caption || r.title, sub: `${r.title} · ${label(r)} · 作者截图` })), 0);
+      lightbox.open(r.gallery.map((g) => ({ src: versionedMedia(g.src), title: g.caption || r.title, sub: workName(r), note: '作者截图' })), 0);
     }
     const copy = e.target.closest('[data-copy]');
     if (copy) {
@@ -2043,6 +2026,8 @@ function filterResults(t) {
   const filtering = Boolean(taskState.vendor || taskState.harness || taskState.provider || taskState.query.trim());
   const unfolded = filtering || familyShown(t);
   const matches = new Set(shown.map((r) => r.id));
+  // The viewer walks these matches in this order (createViewer).
+  taskState.shown = filtering ? { ids: [...matches], note: taskState.query.trim() || taskState.vendor } : null;
   const groups = new Map(), groupByWork = new Map();
   const boosted = new Set(boostedWorks(displayed, { sort: resultSort, vendorOf }));
   for (const r of displayed) {
@@ -2106,10 +2091,18 @@ function togglePick(t, id) {
   syncPicks(t);
 }
 
+// The compare control on a model's page: a pair comes from one question, whose page keeps the choice.
+function pickWork(taskId, id) {
+  const t = DATA.tasks.find((task) => task.id === taskId);
+  enterTask(t);
+  togglePick(t, id);
+}
+const clearPicks = () => { taskState.picks = []; syncPicks(DATA.tasks.find((task) => task.id === taskState.task)); };
+
 function syncPicks(t) {
   const picks = taskState.picks;
   $$('[data-pick]').forEach((el) => {
-    const on = picks.includes(el.dataset.pick);
+    const on = picks.includes(el.dataset.pick) && (el.dataset.task ?? t.id) === t.id;
     el.setAttribute('aria-pressed', String(on));
     el.closest('.result')?.classList.toggle('picked', on);
     $('.pick-text', el).textContent = on ? `已选 ${picks.indexOf(el.dataset.pick) + 1}` : '对比';
@@ -2120,6 +2113,7 @@ function syncPicks(t) {
   document.body.classList.toggle('has-tray', picks.length > 0);
   if (!picks.length) return;
   const chosen = picks.map((id) => t.results.find((r) => r.id === id));
+  const onQuestion = Boolean($('[data-results]', root));
   // Works on the content origin have no scene extract: side by side, but not in the sandtable.
   const sandIds = picks.filter((id) => t.results.some((r) => r.id === id && hosted(r)));
   const sandNote = sandIds.length < picks.length ? ' title="网页上传的作品没有沙盘模型"' : '';
@@ -2127,14 +2121,15 @@ function syncPicks(t) {
     const slotSrc = r ? previewScreenshotOf(t, r) : '';
     const slotZoom = r ? previewZoomKind(t, slotSrc) : '';
     return (r
-    ? `<li class="slot"><span class="slot-thumb"${slotZoom ? ` data-preview-zoom="${slotZoom}"` : ''}>${img(slotSrc, '', '', true)}</span><span class="slot-text"><b><span data-i18n-ignore>${esc(r.title)}</span></b><small><span data-i18n-ignore>${esc(label(r))}</span></small></span><button class="slot-x" data-unpick="${esc(r.id)}" aria-label="移出对比：${esc(r.title)}">${icon('close')}</button></li>`
+    ? `<li class="slot"><span class="slot-thumb"${slotZoom ? ` data-preview-zoom="${slotZoom}"` : ''}>${img(slotSrc, '', '', true)}</span><span class="slot-text"><b><span data-i18n-ignore>${esc(label(r))}</span></b>${ownTitle(r) ? `<small><span data-i18n-ignore>${esc(r.title)}</span></small>` : ''}</span><button class="slot-x" data-unpick="${esc(r.id)}" aria-label="移出对比：${esc(workName(r))}">${icon('close')}</button></li>`
     : `<li class="slot empty"><span class="slot-thumb">${pad(i + 1)}</span><span class="slot-text"><b>再选一件</b><small>点击作品上的「对比」</small></span></li>`);
   };
   tray.innerHTML = `<ol class="slots">${slot(chosen[0], 0)}<li class="vs" aria-hidden="true">${chosen.length > 2 ? `+${chosen.length - 1}` : 'vs'}</li>${chosen.length <= 2 ? slot(chosen[1], 1) : `<li class="slot"><span class="slot-text"><b>共 ${chosen.length} 件作品</b><small>在同一画布上查看原作</small></span></li>`}</ol>
     <div class="tray-actions">
       <button class="icon-btn" data-clear-picks aria-label="清空对比" title="清空">${icon('close')}</button>
       ${chosen.length === 2 ? `<a class="btn${hasExhibition(t) ? '' : ' primary'}" href="${viewHref(t, chosen[0].id, chosen[1].id)}">并排对比${icon('right')}</a>` : ''}
-      ${hasExhibition(t) ? (sandIds.length ? `<a class="btn primary" href="${sandtableHref(t, sandIds)}"${sandNote}>进入沙盘${icon('right')}</a>` : `<span class="btn primary is-disabled" aria-disabled="true" title="投稿作品不进入沙盘">进入沙盘${icon('right')}</span>`) : chosen.length < 2 ? `<span class="btn primary is-disabled" aria-disabled="true">并排对比${icon('right')}</span>` : ''}
+      ${hasExhibition(t) ? (sandIds.length ? `<a class="btn primary" href="${sandtableHref(t, sandIds)}"${sandNote}>进入沙盘${icon('right')}</a>` : `<span class="btn primary is-disabled" aria-disabled="true" title="投稿作品不进入沙盘">进入沙盘${icon('right')}</span>`) : chosen.length < 2 && onQuestion ? `<span class="btn primary is-disabled" aria-disabled="true">并排对比${icon('right')}</span>` : ''}
+      ${onQuestion || chosen.length > 1 ? '' : `<a class="btn primary" href="${taskHref(t)}">去这道题再选一件${icon('right')}</a>`}
     </div>`;
   settleImages();
 }
@@ -2143,7 +2138,7 @@ function openCompareLightbox(t, resultId) {
   const items = (condId) => {
     const cond = t.conditions.find((c) => c.id === condId);
     return t.results.filter((r) => r.captures[condId]).map((r) => ({
-      id: r.id, src: versionedMedia(r.captures[condId]), title: `${r.title} · ${cond.label}`, sub: `${label(r)} · ←/→ 换作品，↑/↓ 换条件`,
+      id: r.id, src: versionedMedia(r.captures[condId]), title: label(r), sub: ownTitle(r), note: cond.label, href: viewHref(t, r.id),
     }));
   };
   const current = t.results.find((r) => r.id === resultId);
@@ -2168,6 +2163,7 @@ const lightbox = (() => {
   const el = $('#lightbox');
   const image = $('.lb-img', el);
   const caption = $('.lb-caption', el);
+  const coarse = matchMedia('(hover: none)');
   const count = $('.lb-count', el);
   $('.lb-close', el).innerHTML = icon('close');
   $('.lb-prev', el).innerHTML = icon('prev');
@@ -2185,12 +2181,15 @@ const lightbox = (() => {
   // Stepping slides the next picture in from the side it came from.
   const show = (direction = 0) => {
     const it = items[index];
-    image.classList.remove('is-loaded');
+    image.classList.remove('is-loaded', 'is-broken');
     image.src = it.src;
-    image.alt = it.title;
-    if (image.complete) image.classList.add('is-loaded');
+    image.alt = [it.title, it.note].filter(Boolean).join(' · ');
+    if (image.complete && image.naturalWidth) image.classList.add('is-loaded');
     if (direction) slideIn(image, direction);
-    caption.innerHTML = `<b><span data-i18n-ignore>${esc(it.title)}</span></b>${it.credit !== undefined ? it.credit ? `<span>图片来源：<span data-i18n-ignore>${esc(it.credit)}</span></span>` : '' : `<span data-i18n-ignore>${esc(it.sub ?? '')}</span>`}`;
+    // The pictures on either side load behind this one, so a step shows them at once.
+    for (const near of [index + 1, index - 1]) new Image().src = items.at(near % items.length).src;
+    caption.innerHTML = `<b><span data-i18n-ignore>${esc(it.title)}</span></b>${it.credit !== undefined ? it.credit ? `<span>图片来源：<span data-i18n-ignore>${esc(it.credit)}</span></span>` : '' : `<span>${[it.sub && `<span data-i18n-ignore>${esc(it.sub)}</span>`, it.note && `<span>${esc(it.note)}</span>`].filter(Boolean).join(' · ')}</span>`}${it.href ? `<a class="lb-open" href="${esc(it.href)}">在线预览${icon('next')}</a>` : ''}`;
+    if (vertical && items.length > 1) caption.insertAdjacentHTML('beforeend', `<span class="lb-hint">${coarse.matches ? '左右滑动换作品，上下滑动换条件' : '←/→ 换作品，↑/↓ 换条件'}</span>`);
     count.textContent = items.length > 1 ? `${label ? `${label} ` : ''}${index + 1} / ${items.length}` : label;
     el.classList.toggle('single', items.length < 2);
     // Items with a download name offer the file under that name.
@@ -2200,6 +2199,8 @@ const lightbox = (() => {
     $$('button', strip).forEach((b, i) => b.setAttribute('aria-current', String(i === index)));
   };
   const step = (d) => { index = (index + d + items.length) % items.length; show(d); };
+  const go = (to) => { const d = Math.sign(to - index); index = to; show(d); };
+  const turn = (d) => { ({ items, index } = vertical(d, items[index])); show(); };
   const finish = () => {
     if (el.hidden) return;
     closing = null;
@@ -2230,8 +2231,8 @@ const lightbox = (() => {
       return;
     }
     const act = e.target.closest('[data-lb]')?.dataset.lb;
-    const go = e.target.closest('[data-lb-go]');
-    if (go) { const to = Number(go.dataset.lbGo); const d = Math.sign(to - index); index = to; show(d); }
+    const thumb = e.target.closest('[data-lb-go]');
+    if (thumb) go(Number(thumb.dataset.lbGo));
     else if (act === 'prev') step(-1);
     else if (act === 'next') step(1);
     else if (act === 'close' || e.target === el || e.target.matches('.lb-figure')) close(true);
@@ -2241,10 +2242,10 @@ const lightbox = (() => {
     if (e.key === 'Escape') close(true);
     else if (e.key === 'ArrowLeft') step(-1);
     else if (e.key === 'ArrowRight') step(1);
-    else if (vertical && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
-      ({ items, index } = vertical(e.key === 'ArrowDown' ? 1 : -1, items[index]));
-      show();
-    } else if (e.key === 'Tab') {
+    else if (e.key === 'Home') go(0);
+    else if (e.key === 'End') go(items.length - 1);
+    else if (vertical && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) turn(e.key === 'ArrowDown' ? 1 : -1);
+    else if (e.key === 'Tab') {
       // Keep focus inside the dialog.
       const focusable = $$('button, a[href]', el).filter((b) => !b.hidden && b.offsetParent);
       const i = focusable.indexOf(document.activeElement);
@@ -2253,13 +2254,19 @@ const lightbox = (() => {
     } else return;
     e.preventDefault();
   });
-  let touchX = null;
-  el.addEventListener('touchstart', (e) => { touchX = e.touches[0].clientX; }, { passive: true });
+  // One finger swipes: sideways to the next picture, up or down to the next condition, or down to
+  // close where there are none. A pinch, or a finger moving across a zoomed picture, is left alone.
+  let touch = null;
+  el.addEventListener('touchstart', (e) => { touch = e.touches.length === 1 && (visualViewport?.scale ?? 1) < 1.05 ? e.touches[0] : null; }, { passive: true });
+  el.addEventListener('touchcancel', () => { touch = null; });
   el.addEventListener('touchend', (e) => {
-    if (touchX === null) return;
-    const dx = e.changedTouches[0].clientX - touchX;
-    if (Math.abs(dx) > 50) step(dx < 0 ? 1 : -1);
-    touchX = null;
+    if (!touch || closing) return;
+    const dx = e.changedTouches[0].clientX - touch.clientX, dy = e.changedTouches[0].clientY - touch.clientY;
+    touch = null;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 50) return;
+    if (Math.abs(dx) > Math.abs(dy)) { if (items.length > 1) step(dx < 0 ? 1 : -1); }
+    else if (vertical) turn(dy < 0 ? 1 : -1);
+    else if (dy > 0) close(true);
   });
   return {
     // strip: show every item as a thumbnail under the picture; label: what the count counts.
@@ -2323,9 +2330,9 @@ function workFacts(t, r) {
     ${canDecide() || switches.length ? `<div class="actions">${canDecide() ? `<button class="btn sm" data-manage-work="${esc(r.id)}">管理作品</button>` : ''}${switches.map((action) => `<button class="btn sm" data-face="${action}">${VIEWER_FACES[action][0]}</button>`).join('')}</div>` : ''}
     ${r.reason ? `<p data-i18n-ignore class="guide-reason">${esc(r.reason)}</p>` : ''}
     <dl class="facts">
-      <div><dt>发布</dt><dd class="fact-author-line">${guidedTrial() ? authorEntryHtml(r, { className: 'result-author', avatarClass: 'result-avatar' }) : `<span data-i18n-ignore>${esc(authorName(r))}</span>`}${r.addedAt ? ` · <span data-i18n-date="${esc(r.addedAt)}">${formatDate(r.addedAt)}</span>` : ''}</dd></div>
+      <div><dt>发布者</dt><dd class="fact-author-line">${guidedTrial() ? authorEntryHtml(r, { className: 'result-author', avatarClass: 'result-avatar' }) : `<span data-i18n-ignore>${esc(authorName(r))}</span>`}${r.addedAt ? ` · <span data-i18n-date="${esc(r.addedAt)}">${formatDate(r.addedAt)}</span>` : ''}</dd></div>
       ${sourceFacts(r)}
-      ${r.artifact ? artifactRow(r, formatBytes) : r.files ? `<div><dt>文件</dt><dd>${r.files} 个 · ${formatBytes(r.bytes)}</dd></div>` : ''}
+      ${r.artifact ? artifactRow(r, formatBytes) : r.files ? `<div><dt>文件</dt><dd>${r.files} 个${r.bytes ? ` · ${formatBytes(r.bytes)}` : ''}</dd></div>` : ''}
     </dl>
     ${r.note ? `<p data-i18n-ignore class="guide-note">${esc(r.note)}</p>` : ''}
   </div>`;
@@ -2367,35 +2374,57 @@ function createViewer(t) {
   const byId = (id) => t.results.find((r) => r.id === id);
   // A version the question no longer lists adds nothing to the option text.
   const versionLabel = (r) => variantsOf(t).find((variant) => variant.id === r.promptVariant)?.label;
-  const options = () => sortedResults(t).map((r) => option(r.id, `${r.title} · ${label(r)}${versionLabel(r) ? ` · ${versionLabel(r)}` : ''}`, false, r.status !== 'verified' ? ` · ${STATUS[r.status].label}` : '')).join('');
+  // The picker groups works by vendor, each vendor's by version and effort; ← and → walk the same order.
+  const ordered = () => [...t.results].sort((a, b) => byName(vendorOf(a), vendorOf(b)) || lineage(a, b));
+  const options = () => {
+    const groups = new Map(), seen = new Map();
+    for (const r of ordered()) {
+      let name = [label(r), versionLabel(r)].filter(Boolean).join(' · ') + (ownTitle(r) ? ` — ${ownTitle(r)}` : '');
+      // Works that read the same are told apart by who published them, then by number.
+      for (const more of [` · ${authorName(r)}`, '']) {
+        const count = (seen.get(name) ?? 0) + 1;
+        seen.set(name, count);
+        if (count === 1) break;
+        name += more || ` #${count}`;
+      }
+      groups.set(vendorOf(r), (groups.get(vendorOf(r)) ?? '') + option(r.id, name, false, r.status !== 'verified' ? ` · ${STATUS[r.status].label}` : ''));
+    }
+    return [...groups].map(([vendor, list]) => `<optgroup label="${esc(vendor)}">${list}</optgroup>`).join('');
+  };
   const many = t.results.length > 1;
-  setPageTitle(['在线预览', { text: t.title, original: true }]);
+  // iPhones have no full screen for a page element; the work's own page takes the button's place there.
+  const canFill = Boolean(document.fullscreenEnabled);
+  const tool = (action, glyph, text, { hint = text, attrs = '' } = {}) => `<button class="vtool" data-v="${action}" aria-label="${hint.replace(/（.*/, '')}" title="${hint}"${attrs}>${icon(glyph)}<span class="vtool-text">${text}</span></button>`;
+  const sandTool = hasExhibition(t) ? tool('exhibition', 'cube', '沙盘', { hint: '将当前作品加入三维沙盘' }) : '';
+  const openTool = `<a class="vtool" data-v="open" aria-label="在新窗口打开独立页面" target="_blank" rel="noopener" title="在新窗口打开独立页面">${icon('arrow')}<span class="vtool-text">新窗口</span></a>`;
+  const reloadTool = tool('reload', 'reload', '重新载入', { hint: '重新载入（R）' }), shareTool = tool('share', 'link', '分享', { hint: '分享这个页面' });
 
   root.innerHTML = `<div class="viewer work-viewer">
     <header class="vbar">
-      ${backLink('vback')}
+      <a class="vback" href="${taskHref(t)}" title="返回这道题">${icon('prev')}<span class="back-text">返回<span class="back-place">这道题</span></span></a>
       <div class="vnav">
         ${many ? `<button class="vtool icon-only" data-v="prev" aria-label="上一件作品" title="上一件（←）">${icon('prev')}</button>` : ''}
         <span class="vselect-wrap"><span class="vmark" aria-hidden="true"></span><select class="vselect" aria-label="选择预览作品">${options()}</select></span>
-        ${many ? `<button class="vtool icon-only" data-v="next" aria-label="下一件作品" title="下一件（→）">${icon('next')}</button>` : ''}
+        ${many ? `<button class="vtool icon-only" data-v="next" aria-label="下一件作品" title="下一件（→）">${icon('next')}</button><span class="vcount"></span>` : ''}
       </div>
       <span class="split-context">并排对比 · 点击一栏以选中</span>
       <div class="vtools">
         ${aigcLabel()}
-        ${hasExhibition(t) ? `<button class="vtool" data-v="exhibition" title="将当前作品加入三维沙盘">${icon('full')}<span class="vtool-text">沙盘</span></button>` : ''}
-        <button class="vtool" data-v="guide" aria-label="操作指南" aria-pressed="false" title="操作指南（G）">${icon('guide')}<span class="vtool-text">指南</span></button>
-        ${many ? `<button class="vtool" data-v="split" aria-label="并排对比" aria-pressed="false" title="并排对比（S）">${icon('split')}<span class="vtool-text">并排</span></button>` : ''}
+        ${sandTool}
+        ${tool('guide', 'guide', '指南', { hint: '操作指南（G）', attrs: ' aria-pressed="false"' })}
+        ${many ? tool('split', 'split', '并排', { hint: '并排对比（S）', attrs: ' aria-pressed="false"' }) + tool('swap', 'swap', '交换', { hint: '交换两件作品（X）' }) : ''}
         <button class="vtool" data-v="controls" aria-label="显示作品控件" aria-pressed="false" title="显示作品控件" hidden>${icon('menu')}<span class="vtool-text">显示作品控件</span></button>
-        <a class="vtool" data-v="open" aria-label="在新窗口打开独立页面" target="_blank" rel="noopener" title="在新窗口打开独立页面">${icon('arrow')}<span class="vtool-text">新窗口</span></a>
-        <button class="vtool" data-v="full" aria-label="全屏" title="全屏（F）">${icon('full')}<span class="vtool-text">全屏</span></button>
+        ${reloadTool}${shareTool}${openTool}
+        ${canFill ? tool('full', 'full', '全屏', { hint: '全屏（F）' }) : ''}
         <span class="vdivider" aria-hidden="true"></span>
         ${languageButton('vtool')}${themeButton('vtool icon-only')}
       </div>
     </header>
-    <div class="vmain">
+    <main class="vmain">
+      <h1 class="sr" data-i18n-ignore></h1>
       <div class="stage"></div>
       <aside class="guide" aria-label="操作指南"></aside>
-    </div>
+    </main>
   </div>`;
   document.body.classList.add('is-viewer');
   const el = $('.viewer', root);
@@ -2411,34 +2440,42 @@ function createViewer(t) {
     $('.vtool-text', controlsButton).textContent = text;
   });
 
-  function paneHtml(i) {
-    return `<section class="pane" data-pane="${i}">
+  const paneAt = (i) => $(`[data-pane="${i}"]`, stage);
+  const paneHtml = (i) => `<section class="pane" data-pane="${i}">
       <div class="pane-head">
-        <span class="pane-tag">${i === 0 ? 'A' : 'B'}</span>
-        <select data-pane-pick="${i}" aria-label="${i === 0 ? '左' : '右'}栏的作品">${options()}</select>
-        <button class="pane-close" data-close="${i}" title="关闭这一栏" aria-label="关闭这一栏">${icon('close')}</button>
+        <span class="pane-tag"></span>
+        <select data-pane-pick>${options()}</select>
+        <button class="pane-close" data-close title="关闭这一栏" aria-label="关闭这一栏">${icon('close')}</button>
       </div>
       <div class="pane-variants"></div>
       <div class="pane-body"></div>
     </section>`;
+  // A pane that changes sides keeps its running work: only its number changes, and the style sheet
+  // orders panes by number.
+  function numberPane(pane, i) {
+    pane.dataset.pane = String(i);
+    $('.pane-tag', pane).textContent = i === 0 ? 'A' : 'B';
+    $('[data-pane-pick]', pane).setAttribute('aria-label', i === 0 ? '左栏的作品' : '右栏的作品');
   }
+  const paneOf = (node) => Number(node.closest('[data-pane]').dataset.pane);
 
   function load(i) {
     frameLoads.get(i)?.();
     frameLoads.delete(i);
     const r = byId(state.panes[i]);
-    const pane = $(`[data-pane="${i}"]`, stage);
+    const pane = paneAt(i);
     const body = $('.pane-body', pane);
     const previous = $('iframe', body);
     if (previous) controls.remove(previous);
     $('select', pane).value = r.id;
     drawPaneUsage(pane, r);
-    $('.pane-variants', pane).innerHTML = resultVariantButtons(t, r, i);
+    $('.pane-variants', pane).innerHTML = resultVariantButtons(t, r, true);
     $('.pane-variants', pane).hidden = !variantChoices(t, r).length;
     if (!r.scene) {
       body.innerHTML = `<div class="loader static"><b><span data-i18n-ignore>${esc(r.title)}</span></b><span>该作品尚未构建，无法在线预览。</span></div>`;
       return;
     }
+    if (navigator.onLine === false) return offline(pane);
     const split = state.panes.length > 1;
     const src = workFrameUrl(r.scene, state.queries[i], split && !hosted(r));
     const bg = versionedMedia(cover(r));
@@ -2446,17 +2483,25 @@ function createViewer(t) {
     const sandbox = hosted(r) ? '' : ' sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-pointer-lock allow-downloads" referrerpolicy="no-referrer"';
     // Replace the whole frame so the previous scene's WebGL context is released.
     body.innerHTML = `<iframe data-i18n-ignore src="${esc(src)}" title="${esc(r.title)} · ${esc(label(r))}" allow="fullscreen; autoplay; clipboard-write" allowfullscreen${sandbox}></iframe>
-      <div class="loader"${bg ? ` style="--cover:url('${esc(bg)}')"` : ''}><div class="spinner" aria-hidden="true"></div><b><span data-i18n-ignore>${esc(r.title)}</span></b><span><span data-i18n-ignore>${esc(label(r))}</span> · 正在载入</span></div>`;
+      <div class="loader"${bg ? ` style="--cover:url('${esc(bg)}')"` : ''}><div class="spinner" aria-hidden="true"></div><b><span data-i18n-ignore>${esc(ownTitle(r) || label(r))}</span></b><span>${ownTitle(r) ? `<span data-i18n-ignore>${esc(label(r))}</span> · ` : ''}正在载入</span></div>`;
     const frame = $('iframe', body);
     if (split) controls.add(frame, { inject: hosted(r) });
     const loader = $('.loader', body);
     frameLoads.set(i, watchViewerFrame(frame, {
-      onLoaded: () => { loader.classList.add('gone'); frameLoads.delete(Number(pane.dataset.pane)); syncAudioTheme(frame); },
+      onLoaded: () => { loader.classList.add('gone'); frameLoads.delete(paneOf(pane)); syncAudioTheme(frame); },
       onSlow: () => {
-        loader.innerHTML = `<b>作品尚未完成载入</b><span>可以重新载入这一侧，或继续等待。</span><button class="btn" type="button" data-pane-reload="${pane.dataset.pane}">${icon('reload')}重新载入当前栏</button>`;
+        loader.innerHTML = `<b>作品尚未完成载入</b><span>可以重新载入这一侧，或继续等待。</span>${RELOAD_PANE}`;
       },
+      onOffline: () => { frameLoads.delete(paneOf(pane)); controls.remove(frame); offline(pane); },
     }));
   }
+  const RELOAD_PANE = `<button class="btn" type="button" data-pane-reload>${icon('reload')}重新载入当前栏</button>`;
+  // Without a connection the frame would only show the browser's blank error page.
+  function offline(pane) {
+    $('.pane-body', pane).innerHTML = `<div class="loader static" data-offline role="status"><b>网络已断开</b><span>恢复连接后会自动重新载入。</span>${RELOAD_PANE}</div>`;
+  }
+  const onOnline = () => $$('[data-offline]', stage).forEach((loader) => load(paneOf(loader)));
+  addEventListener('online', onOnline);
 
   // Side by side, each pane names its work's usage under the pane title (token-cost design §5.1); the
   // line exists only then, so panes without usage stay exactly as they were.
@@ -2469,11 +2514,14 @@ function createViewer(t) {
     const r = byId(state.panes[state.active]);
     const g = r.guide ?? {};
     const split = state.panes.length > 1;
+    const model = registeredOf(r), own = ownTitle(r);
     guide.innerHTML = `<div class="guide-in">
       <div class="guide-head">
-        <div><p class="eyebrow">${split ? `${state.active === 0 ? 'A 栏' : 'B 栏'} · ` : ''}操作指南</p><h2><span data-i18n-ignore>${esc(r.title)}</span></h2><p data-i18n-ignore class="guide-model"><span data-i18n-ignore>${esc(label(r))}</span></p></div>
+        <div><p class="eyebrow">${split ? `${state.active === 0 ? 'A 栏' : 'B 栏'} · ` : ''}操作指南</p><h2><span data-i18n-ignore>${esc(own || label(r))}</span></h2>
+          ${model ? `<p class="guide-model"><a class="text-action" href="${modelHref(model)}" title="查看这个模型的全部作品">${own ? `<span data-i18n-ignore>${esc(label(r))}</span>` : '查看这个模型的全部作品'}${icon('next')}</a></p>` : own ? `<p class="guide-model" data-i18n-ignore>${esc(label(r))}</p>` : ''}</div>
         <button class="icon-btn" data-v="guide" aria-label="收起指南">${icon('close')}</button>
       </div>
+      <div class="guide-tools">${reloadTool}${shareTool}${canFill ? openTool : ''}${sandTool}${languageButton('vtool')}${themeButton('vtool icon-only')}</div>
       ${r.summary ? `<p class="guide-summary"><span data-i18n-ignore>${esc(r.summary)}</span></p>` : ''}
       ${workFacts(t, r)}${usageBlock(r, t, { entry: metrics?.supported === true })}
       ${platform.available ? `<div class="guide-block"><h3>表情</h3>${reactionBar(workKey(t, r), { locked: !interactive(r) }) || '<p class="fine">存疑作品不再接受互动。</p>'}</div>` : ''}
@@ -2482,11 +2530,12 @@ function createViewer(t) {
         <button class="chip ghost" data-preset="">默认</button></div></div>` : ''}
       ${(g.sections ?? []).map((s) => `<div data-i18n-ignore class="guide-block"><h3>${esc(s.title)}</h3><dl class="keys">${s.items.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></div>`).join('')}
       ${g.tips?.length ? `<div class="guide-block"><h3>看点</h3><ul data-i18n-ignore class="tips">${g.tips.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
-      <div class="guide-block"><h3>本站快捷键</h3><dl class="keys">
+      <div class="guide-block guide-keys"><h3>本站快捷键</h3><dl class="keys">
         <div><dt>← / →</dt><dd>切换作品</dd></div>
         <div><dt>G · S · F</dt><dd>指南 · 并排 · 全屏</dd></div>
         <div><dt>R</dt><dd>重新载入当前栏</dd></div></dl>
-        <p class="fine">点击场景后键盘会交给场景本身；点一下顶栏即可恢复本站快捷键。</p></div>
+        <p class="fine">点击场景后键盘会交给场景本身；点一下顶栏即可恢复本站快捷键。</p>
+        <button class="text-action" type="button" data-shortcuts>全部快捷键（?）</button></div>
       <div class="guide-links">
         <a class="btn sm" href="${taskHref(t)}#shots">截图对照</a>
       </div>
@@ -2497,22 +2546,41 @@ function createViewer(t) {
     const split = state.panes.length > 1;
     el.classList.toggle('split', split);
     el.classList.toggle('guide-open', state.guide);
-    $$('.pane', stage).forEach((p, i) => p.classList.toggle('active', split && i === state.active));
-    $$('.pane', stage).forEach((p, i) => drawPaneUsage(p, byId(state.panes[i])));
+    state.panes.forEach((id, i) => {
+      paneAt(i).classList.toggle('active', split && i === state.active);
+      drawPaneUsage(paneAt(i), byId(id));
+    });
     const current = byId(state.panes[state.active]);
     $('.vselect', el).value = current.id;
     const m = modelOf(current);
     $('.vmark', el).innerHTML = m.logo ? `<img src="${esc(versionedMedia(m.logo))}" alt="">` : '';
-    $('[data-v="guide"]', el).setAttribute('aria-pressed', String(state.guide));
+    $('.vbar [data-v="guide"]', el).setAttribute('aria-pressed', String(state.guide));
     $('[data-v="split"]', el)?.setAttribute('aria-pressed', String(split));
-    const open = $('[data-v="open"]', el);
-    if (current.scene) open.href = workFrameUrl(current.scene, state.queries[state.active]);
-    else open.removeAttribute('href');
     renderGuide();
+    for (const open of $$('[data-v="open"]', el)) {
+      if (current.scene) open.href = workFrameUrl(current.scene, state.queries[state.active]);
+      else open.removeAttribute('href');
+    }
+    const { ids, note } = trail(current.id);
+    const count = $('.vcount', el);
+    if (count) count.innerHTML = `${ids.indexOf(current.id) + 1} / ${ids.length}${note ? ` · <span data-i18n-ignore>${esc(note)}</span>` : ''}`;
+    // The open work names the page, for the tab, the history list and screen readers.
+    const heading = state.panes.map((id) => workName(byId(id))).join(' vs ');
+    $('h1', el).textContent = `${heading} · ${t.title}`;
+    setPageTitle([{ text: heading, original: true }, { text: t.title, original: true }, DATA.title]);
+  }
+
+  // The works ← and → walk through: the matches when the reader came from a filtered list, else all.
+  function trail(id) {
+    const shown = taskState.task === t.id ? taskState.shown : null;
+    if (shown?.ids.includes(id)) return shown;
+    return { ids: ordered().map((r) => r.id), note: '' };
   }
 
   function navigate(panes, active = state.active) {
     state.active = Math.min(active, panes.length - 1);
+    // A pair chosen on the question page follows the comparison, so the tray there shows the last one.
+    if (panes.length > 1 && taskState.task === t.id && taskState.picks.length === 2) taskState.picks = [...panes];
     const hash = viewHref(t, panes[0], panes[1]);
     if (location.hash !== hash) history.replaceState(history.state, '', hash);
     update(panes);
@@ -2524,20 +2592,14 @@ function createViewer(t) {
       // Closing either comparison pane keeps the surviving document and its WebGL state.
       // Removing its sibling avoids detaching or moving the live iframe, which reloads it.
       const kept = before.indexOf(panes[0]);
-      const section = $(`[data-pane="${kept}"]`, stage);
+      const section = paneAt(kept);
       const stop = frameLoads.get(kept);
       frameLoads.get(1 - kept)?.();
       frameLoads.clear();
       if (stop) frameLoads.set(0, stop);
       controls.clear();
-      $(`[data-pane="${1 - kept}"]`, stage).remove();
-      section.dataset.pane = '0';
-      $('.pane-tag', section).textContent = 'A';
-      $('[data-pane-pick]', section).dataset.panePick = '0';
-      $('[data-pane-pick]', section).setAttribute('aria-label', '左栏的作品');
-      $('[data-close]', section).dataset.close = '0';
-      $$('[data-pane-variant]', section).forEach((button) => { button.dataset.paneVariant = '0'; });
-      $$('[data-pane-reload]', section).forEach((button) => { button.dataset.paneReload = '0'; });
+      paneAt(1 - kept).remove();
+      numberPane(section, 0);
       state.queries = [state.queries[kept] ?? ''];
       state.panes = panes;
     } else if (panes.length !== before.length) {
@@ -2545,6 +2607,7 @@ function createViewer(t) {
       controls.clear();
       if (panes.length > 1) controls.hide();
       stage.innerHTML = panes.map((_, i) => paneHtml(i)).join('');
+      $$('.pane', stage).forEach(numberPane);
       state.queries = panes.map((id, i) => (before[i] === id ? state.queries[i] ?? '' : ''));
       state.panes = panes;
       panes.forEach((_, i) => load(i));
@@ -2561,22 +2624,44 @@ function createViewer(t) {
   }
 
   const cycle = (d) => {
-    const ids = sortedResults(t).map((r) => r.id);
     const panes = [...state.panes];
+    const { ids } = trail(panes[state.active]);
     let i = ids.indexOf(panes[state.active]);
     do i = (i + d + ids.length) % ids.length; while (panes.length > 1 && panes.includes(ids[i]) && ids.length > 2);
     panes[state.active] = ids[i];
     navigate(panes);
   };
+  // The two works change sides without loading again.
+  const swap = () => {
+    if (state.panes.length < 2) return;
+    const [a, b] = [paneAt(0), paneAt(1)], loads = [frameLoads.get(0), frameLoads.get(1)];
+    numberPane(a, 1);
+    numberPane(b, 0);
+    frameLoads.clear();
+    loads.forEach((stop, i) => { if (stop) frameLoads.set(1 - i, stop); });
+    state.panes.reverse();
+    state.queries.reverse();
+    navigate([...state.panes], 1 - state.active);
+  };
+  // Picking the work already on the other side means the reader wants them the other way round.
+  const replace = (i, id) => {
+    if (state.panes[1 - i] === id) return swap();
+    const panes = [...state.panes];
+    panes[i] = id;
+    navigate(panes, i);
+  };
   const toggleGuide = () => {
     state.guide = !state.guide;
     if (wide()) store.set('guide', state.guide ? '1' : '0');
+    const inside = guide.contains(document.activeElement);
     sync();
+    if (inside) $('.vbar [data-v="guide"]', el).focus({ preventScroll: true });
   };
   const toggleSplit = () => {
     if (state.panes.length > 1) return navigate([state.panes[state.active]], 0);
-    const other = sortedResults(t).find((r) => r.id !== state.panes[0]);
-    if (other) navigate([state.panes[0], other.id], 1);
+    // Opposite comes the question's leading work by another model; the reader can pick any other.
+    const current = byId(state.panes[0]), others = displayedResults(t).filter((r) => r.id !== current.id);
+    navigate([current.id, (others.find((r) => modelKey(r) !== modelKey(current)) ?? others[0]).id], 1);
   };
   const reload = () => load(state.active);
   const fullscreen = () => {
@@ -2586,17 +2671,16 @@ function createViewer(t) {
 
   el.addEventListener('click', (e) => {
     const retry = e.target.closest('[data-pane-reload]');
-    if (retry) return load(Number(retry.dataset.paneReload));
+    if (retry) return load(paneOf(retry));
     const variant = e.target.closest('[data-pane-variant]');
-    if (variant && variant.dataset.variantResult) {
-      const i = Number(variant.dataset.paneVariant), panes = [...state.panes];
-      panes[i] = variant.dataset.variantResult;
-      return navigate(panes, i);
-    }
+    if (variant && variant.dataset.variantResult) return replace(paneOf(variant), variant.dataset.variantResult);
     const v = e.target.closest('[data-v]')?.dataset.v;
     if (v === 'exhibition') { location.hash = sandtableHref(t, state.panes); return; }
     if (v === 'guide') return toggleGuide();
     if (v === 'split') return toggleSplit();
+    if (v === 'swap') return swap();
+    if (v === 'reload') return reload();
+    if (v === 'share') return void shareLink();
     if (v === 'controls') return controls.toggle();
     if (v === 'full') return fullscreen();
     if (v === 'prev') return cycle(-1);
@@ -2625,8 +2709,7 @@ function createViewer(t) {
     }
     const close = e.target.closest('[data-close]');
     if (close) {
-      const keep = state.panes.filter((_, i) => i !== Number(close.dataset.close));
-      return navigate(keep, 0);
+      return navigate([state.panes[1 - paneOf(close)]], 0);
     }
     const pane = e.target.closest('[data-pane]');
     if (pane && Number(pane.dataset.pane) !== state.active) {
@@ -2635,16 +2718,8 @@ function createViewer(t) {
     }
   });
   el.addEventListener('change', (e) => {
-    if (e.target.matches('.vselect')) {
-      const panes = [...state.panes];
-      panes[state.active] = e.target.value;
-      navigate(panes);
-    } else if (e.target.matches('[data-pane-pick]')) {
-      const i = Number(e.target.dataset.panePick);
-      const panes = [...state.panes];
-      panes[i] = e.target.value;
-      navigate(panes, i);
-    }
+    if (e.target.matches('.vselect')) navigate([e.target.value]);
+    else if (e.target.matches('[data-pane-pick]')) replace(paneOf(e.target), e.target.value);
   });
   // Clicking into a frame does not bubble; focus moving into it marks that pane active.
   const onBlur = () => {
@@ -2653,18 +2728,19 @@ function createViewer(t) {
       const frame = document.activeElement;
       if (frame?.tagName !== 'IFRAME') return;
       if (!stage.contains(frame)) return;
-      const i = Number(frame.closest('[data-pane]')?.dataset.pane);
+      const i = paneOf(frame);
       if (state.panes.length > 1 && i !== state.active) { state.active = i; sync(); }
     });
   };
   window.addEventListener('blur', onBlur);
   const onKey = (e) => {
-    if (lightbox.isOpen || e.metaKey || e.ctrlKey || e.altKey || e.target.matches('input, select, textarea')) return;
+    if (lightbox.isOpen || $('dialog[open]') || e.metaKey || e.ctrlKey || e.altKey || e.target.matches('input, select, textarea')) return;
     const k = e.key.toLowerCase();
     if (k === 'arrowleft') cycle(-1);
     else if (k === 'arrowright') cycle(1);
     else if (k === 'g') toggleGuide();
     else if (k === 's' && many) toggleSplit();
+    else if (k === 'x' && state.panes.length > 1) swap();
     else if (k === 'f') fullscreen();
     else if (k === 'r') reload();
     else if (k === 'escape' && state.guide && !wide()) toggleGuide();
@@ -2677,8 +2753,7 @@ function createViewer(t) {
   let gone = false;
   if (!metrics) void loadMetrics().then((info) => {
     if (gone || !info.supported || !state.panes.length) return;
-    $$('.pane', stage).forEach((p, i) => drawPaneUsage(p, byId(state.panes[i])));
-    renderGuide();
+    sync();
   });
 
   return {
@@ -2692,7 +2767,7 @@ function createViewer(t) {
       const panes = state.panes.filter(byId);
       if (!panes.length) { location.hash = taskHref(t); return; }
       if (panes.length !== state.panes.length) return navigate(panes, 0);
-      $$('[data-pane-pick]', stage).forEach((select, i) => { select.value = state.panes[i] ?? state.panes[0]; });
+      $$('[data-pane-pick]', stage).forEach((select) => { select.value = state.panes[paneOf(select)]; });
       sync();
     },
     destroy() {
@@ -2701,6 +2776,7 @@ function createViewer(t) {
       clearTimeout(blurTimer);
       themeObserver.disconnect();
       removeEventListener('message', onAudioMessage);
+      removeEventListener('online', onOnline);
       controls.destroy();
       document.removeEventListener('keydown', onKey);
       window.removeEventListener('blur', onBlur);
@@ -2710,10 +2786,69 @@ function createViewer(t) {
   };
 }
 
+// ---- share, quick search, shortcuts -----------------------------------------------------
+// Phones open their own share sheet; elsewhere the link is copied.
+async function shareLink() {
+  if (matchMedia('(pointer: coarse)').matches && navigator.share) {
+    try { return await navigator.share({ title: document.title, url: location.href }); }
+    catch (error) { if (error.name === 'AbortError') return; }
+  }
+  try { await navigator.clipboard.writeText(location.href); toast('已复制链接'); }
+  catch { toast('没能复制链接，请从地址栏复制'); }
+}
+// The questions and models this browser opened last: ids only, looked up in the live catalog when shown.
+const recentPlaces = () => { try { return JSON.parse(store.get('recent-places')) ?? []; } catch { return []; } };
+function rememberPlace(url) {
+  const [first, second, id] = routeParts(new URL(url).hash) ?? [];
+  const place = first === 'questions' && second === 'models' && MODELS.has(id) ? `models/${id}` : DATA.tasks.some((t) => t.id === first) ? first : '';
+  if (place) store.set('recent-places', JSON.stringify([place, ...recentPlaces().filter((item) => item !== place)].slice(0, 8)));
+}
+// ⌘K / Ctrl+K or / opens the search, ? the list of shortcuts. Each loads when first asked for, and
+// neither opens over another dialog or while the reader is typing.
+async function openQuick(name) {
+  if (!DATA || lightbox.isOpen || $('dialog[open]') || document.body.classList.contains('has-prompt-modal')) return;
+  try {
+    if (name === 'shortcuts') (await import('./shortcuts.js')).openShortcuts();
+    else (await import('./quick-search.js')).openSearch({ ...context(), registeredOf, modelHref, recentPlaces, forgetPlaces: () => store.set('recent-places', '[]'), categories: libraryCategories() });
+  } catch (error) { toast(error.message); }
+}
+document.addEventListener('keydown', (e) => {
+  if (e.defaultPrevented || e.isComposing) return;
+  const command = (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k';
+  if (!command && (e.metaKey || e.ctrlKey || e.altKey || !['/', '?'].includes(e.key) || e.target.closest?.('input, textarea, select, [contenteditable]'))) return;
+  e.preventDefault();
+  void openQuick(e.key === '?' ? 'shortcuts' : 'search');
+});
+document.addEventListener('click', (e) => {
+  if (e.target.closest('[data-quick-search]')) void openQuick('search');
+  else if (e.target.closest('[data-shortcuts]')) void openQuick('shortcuts');
+});
+
 // ---- router ---------------------------------------------------------------------------
-function notFound(msg) {
+function notFound(msg, t = null) {
   setPageTitle(['找不到页面', DATA.title]);
-  root.innerHTML = `${header()}<main class="page wrap empty-page">${draftOrnamentHtml('is-empty-corner')}<p class="kicker"><span class="num">404</span></p><h1>找不到页面</h1><p>${esc(msg)}</p><a class="btn primary" href="#/">回到首页${icon('right')}</a></main>`;
+  root.innerHTML = `${header()}<main class="page wrap empty-page">${draftOrnamentHtml('is-empty-corner')}<p class="kicker"><span class="num">404</span></p><h1>找不到页面</h1><p>${esc(msg)}</p>
+    <div class="empty-actions">${t ? `<a class="btn primary" href="${taskHref(t)}">查看这道题的作品${icon('right')}</a><a class="btn" href="${LIBRARY.href}">浏览题库</a>` : `<a class="btn primary" href="${LIBRARY.href}">浏览题库${icon('right')}</a>`}<button class="btn" type="button" data-quick-search>${icon('search')}搜索</button><a class="btn ghost" href="#/">回到首页</a></div></main>`;
+}
+// A registered model's page. Its code loads on the first visit.
+function modelPage(id) {
+  const model = MODELS.get(id);
+  if (!exhibitedModels().includes(model)) return void notFound(`没有 id 为「${id}」的模型，或者它还没有作品。`);
+  let gone = false;
+  if (!$('.model-layout', root)) root.innerHTML = `${header([LIBRARY], false, 'questions')}<main class="page wrap empty-page"><p class="muted">正在打开…</p></main>`;
+  const ready = import('./model-page.js').then(({ mount }) => {
+    if (!gone) mount(root, { ...context(), registeredOf, ownTitle, workName, coverHtml, modelHref, byVersion, shareLink, pickWork, clearPicks, syncPicks, taskState }, model);
+  }).catch((error) => {
+    if (gone) return;
+    root.innerHTML = `${header()}<main class="page wrap empty-page"></main>`;
+    void showLoadFailure($('main', root), error, '页面加载失败', `<a class="btn" href="${LIBRARY.href}/models">模型索引</a>`);
+  });
+  return {
+    ready,
+    // Reactions and vote counts are not shown here; a new catalog redraws the page.
+    onPlatformChange(reason) { if (reason !== 'activity') void route({ keepScroll: true }); },
+    destroy() { gone = true; document.body.classList.remove('has-tray'); },
+  };
 }
 
 // Platform pages live in their own modules and need the server; task ids never use these names.
@@ -2791,12 +2926,13 @@ function catalogPending() {
 // is earlier in this tab's history, it goes back there for real and keeps its filters and scroll.
 const PAGE_NAMES = { questions: '题库', arena: '盲评' };
 function placeOf(hash) {
-  const [p = '', a] = (routeParts(hash) ?? [hash]);
+  const [p = '', a, b] = (routeParts(hash) ?? [hash]);
   const t = DATA.tasks.find((x) => x.id === p);
   if (t && !a) return { key: p, name: '题目', up: benchmarkTask(t) ? `${LIBRARY.href}/${encodeURIComponent(t.category)}` : LIBRARY.href };
   if (t) return { key: a === 'exhibition' || a === 'sandtable' ? `${p}/stage` : `${p}/view`, up: taskHref(t) };
   if (p === 'submit' && DATA.tasks.some((x) => x.id === a)) return { key: `submit/${a}`, up: `#/${a}` };
   if (p === 'arena' && a) return { key: `arena/${a}`, up: '#/arena' };
+  if (p === 'questions' && a === 'models' && b) return { key: `models/${b}`, name: '模型', up: `${LIBRARY.href}/models` };
   // The library's form, domain and model index ride in its address but leave it the same page.
   const key = p === 'questions' ? p : [p, a].filter(Boolean).join('/');
   return { key, name: PAGE_NAMES[p], up: null };
@@ -3064,6 +3200,7 @@ async function show(version, visit, scrollBack) {
     teardown({ keepTaskScores: Boolean(t && !inViewer && !inExhibition && page?.scoreTask === t.id) });
     if (!taskId) page = renderLanding(root, context());
     else if (!['ready', 'static'].includes(catalogState()) && !['terms', 'privacy'].includes(taskId)) page = platformPage ? platformOffline(platformPage) : catalogPending();
+    else if (taskId === 'questions' && a === 'models' && vs) page = modelPage(vs) ?? null;
     else if (taskId === 'questions') page = renderLibrary(parts.slice(1), Boolean(visit && !visit.returning));
     else if (taskId === 'terms' || taskId === 'privacy') page = renderLegal(root, context(), taskId);
     else if (platformPage) {
@@ -3100,7 +3237,7 @@ async function show(version, visit, scrollBack) {
         void showLoadFailure($('main', root), error, '展厅加载失败', `<a class="btn" href="${taskHref(t)}">返回作品</a>`);
       }
     } else if (!inViewer) page = taskPage(t);
-    else if (!works.length) notFound(`「${t.title}」下没有 id 为「${a}」的作品。`);
+    else if (!works.length) notFound(`「${t.title}」下没有 id 为「${a}」的作品。`, t);
     else {
       page = createViewer(t);
       page.update(works);
@@ -3206,7 +3343,7 @@ try {
   mergePlatform();
   const platformConnection = connectPlatform(DATA.buildInfo, requests);
   platformConnection.catch(() => {});
-  addEventListener('hashchange', (event) => route({ from: event.oldURL }));
+  addEventListener('hashchange', (event) => { rememberPlace(event.oldURL); rememberPlace(event.newURL); void route({ from: event.oldURL }); });
   await route({ from: '' });
   // Amounts appear only once the server says so; then the gallery, preview or blind vote on screen is
   // redrawn with them. Forms (upload, account, review) refresh their own usage blocks instead.

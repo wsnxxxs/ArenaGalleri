@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { closestEntry, exactModel, rankSuggestions, textMatches } from '../site/match.js';
+import { closestEntry, exactModel, rankSuggestions, sameName, textMatches } from '../site/match.js';
 import { optionItem } from '../site/suggest.js';
 
 const items = [
@@ -77,4 +77,10 @@ test('the two Helium names select their own IDs even when one is more popular', 
       assert.equal(rankSuggestions(query, models)[0], model);
     }
   }
+});
+
+test('a title that only repeats the model is recognised however it is written', () => {
+  const names = ['Claude Opus 5.5', 'Claude Opus 5.5 · Max'];
+  for (const title of ['claude-opus-5.5', 'Claude Opus 5.5 (Max)', 'CLAUDE OPUS 5.5 · max']) assert.equal(sameName(title, ...names), true, title);
+  for (const title of ['二十四节气', 'Claude Opus 5.5 二十四节气', 'Claude Opus 5']) assert.equal(sameName(title, ...names), false, title);
 });

@@ -39,6 +39,7 @@ const ICONS = {
   close: '<path d="M17.5 6.5l-11 11M6.5 6.5l11 11"/>',
   guide: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 7.9v.01"/>',
   split: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M12 5v14"/>',
+  swap: '<path d="M4.5 8.5h14M15 5l3.5 3.5L15 12M19.5 15.5h-14M9 12l-3.5 3.5L9 19"/>',
   full: '<path d="M4.5 9V4.5H9M19.5 9V4.5H15M4.5 15v4.5H9M19.5 15v4.5H15"/>',
   plus: '<path d="M12 6v12M6 12h12"/>',
   check: '<path d="m6 12.5 4 4 8-9"/>',

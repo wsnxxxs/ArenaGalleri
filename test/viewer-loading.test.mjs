@@ -32,3 +32,13 @@ test('replaced or destroyed viewer panes cancel pending timeout and delayed reve
   await wait();
   assert.equal(changes, 0);
 });
+
+test('a frame that finishes loading without a connection shows the offline state, not the browser error page', async (t) => {
+  t.mock.method(globalThis, 'navigator', () => ({ onLine: false }), { getter: true });
+  const frame = new EventTarget(), seen = [];
+  const stop = watchViewerFrame(frame, { onLoaded: () => seen.push('loaded'), onSlow: () => seen.push('slow'), onOffline: () => seen.push('offline'), revealDelay: 1, timeout: 50 });
+  frame.dispatchEvent(new Event('load'));
+  await wait();
+  assert.deepEqual(seen, ['offline']);
+  stop();
+});
