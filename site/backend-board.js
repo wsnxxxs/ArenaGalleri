@@ -102,7 +102,7 @@ function backendNotes(isTier) {
   return `<details class="board-notes">
     <summary>计分方法${icon('next')}</summary>
     <dl>
-      <div><dt>合成公式</dt><dd>Total = EZ×1 + HD×2 + IN×1 + AT×2，满分 600，同步换算为 100.00 百分制。${isTier ? '当前页面展示单卷实测成绩，总分与加权汇总见「合成总榜」。' : 'EZ（基础维护卷，Python）×1、HD（底层系统卷，Go + C）×2、IN（高耦合排障卷，Python）×1、AT（架构演进卷，Python）×2。'}</dd></div>
+      <div><dt>合成公式</dt><dd><span>Total = EZ×1 + HD×2 + IN×1 + AT×2，满分 600，同步换算为 100.00 百分制。</span><span class="en-gap">${isTier ? '当前页面展示单卷实测成绩，总分与加权汇总见「合成总榜」。' : 'EZ（基础维护卷，Python）×1、HD（底层系统卷，Go + C）×2、IN（高耦合排障卷，Python）×1、AT（架构演进卷，Python）×2。'}</span></dd></div>
       <div><dt>BRS 与 Diff</dt><dd>BRS 健康度衡量模型在多轮迭代修复与长链路改动中的回归稳定性；Diff 纪律要求补丁收敛在目标范围，避免越界改动或破坏既有测试约定。</dd></div>
       <div><dt>不可靠参考项</dt><dd>标注「灰测」或「V3转算」的条目来自灰度评测窗口或旧版 V3 基准分数折算，样本或题目口径不完全一致；默认显示供参考，取消勾选即可只看同口径正式实测。</dd></div>
       <div><dt>未完赛条目</dt><dd>缺卷或仅测单卷的模型不参与 4 卷合成总榜排名，单独列在「未完赛参考（缺卷）」区域。</dd></div>
