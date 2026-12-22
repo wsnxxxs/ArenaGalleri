@@ -313,6 +313,7 @@ a.brand-mark:hover { border-color: var(--ink-2); transform: translateY(-1px); }
 .footer-links a { color: var(--ink-2); text-decoration: none; }
 .footer-links a:hover { color: var(--ink); }
 .empty-page { padding-block: 120px; }
+.empty-page > .locale-toggle { margin-bottom: 18px; }
 .empty-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .platform-notice { border-bottom: 1px solid var(--line); background: var(--accent-soft); color: var(--ink-2); font-size: 13px; line-height: 1.6; }
 .platform-notice-in { display: flex; align-items: flex-start; gap: 10px; padding-block: 9px; }
