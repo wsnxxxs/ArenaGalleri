@@ -559,12 +559,15 @@ table.board { width: 100%; border-collapse: collapse; font-size: 13.5px; font-va
   .board .c-range, .board.is-composite .c-part, .board.is-composite .c-reason { display: none; }
   .board.is-composite .board-parts, .board.is-composite .board-reasons { display: block; }
 }
+@container board (max-width: 760px) {
+  .board .c-record { display: none; }
+}
 @container board (max-width: 700px) {
   .backend-table .c-part { display: none; }
   .backend-table .board-parts { display: block; }
 }
 @container board (max-width: 620px) {
-  .board .c-record, .board .c-works, .board .c-cost { display: none; }
+  .board .c-works, .board .c-cost { display: none; }
 }
 @container board (max-width: 480px) {
   .board th { padding: 9px 5px; }
@@ -575,7 +578,7 @@ table.board { width: 100%; border-collapse: collapse; font-size: 13.5px; font-va
   .board td.c-score b { font-size: 17px; }
   .board .brand-mark, .board .c-games, .board .c-tokens, .board.is-composite .board-parts { display: none; }
   .board.is-composite .is-partial .board-parts { display: block; }
-  .board th.c-rate { max-width: 5.5em; white-space: normal; }
+  .board th.c-rate { max-width: 5.5em; white-space: normal; text-wrap: balance; }
   .board .c-rate .board-sort { text-align: right; }
 }
 .board.has-radars .c-model { min-width: 190px; }
@@ -4068,6 +4071,8 @@ body.has-prompt-modal { overflow: hidden; }
 .backend-tier-langs { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
 .backend-tier-status { color: var(--muted); font-size: 11.5px; }
 .backend-board .board-toolbar, .backend-board .board-status { margin: 0; }
+@media (min-width: 761px) { .backend-board .collection-toolbar.board-toolbar > .collection-search { flex-basis: 340px; max-width: none; } }
+@media (max-width: 760px) { .backend-board { padding-top: 12px; } }
 .backend-table .c-note { max-width: 15em; text-align: left; white-space: normal; }
 .backend-table td.c-note { font-size: 12.5px; }
 .backend-score-values { display: inline-flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; gap: 0 6px; }

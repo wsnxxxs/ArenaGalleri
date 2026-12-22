@@ -978,8 +978,10 @@ button.ref-tile:hover img.is-loaded { transform: scale(1.045); }
 .collection-toolbar > .collection-search:focus-within { border-color: var(--ink-2); background: var(--raised); box-shadow: inset 0 1px 0 var(--pvc-rim), var(--elev-1); }
 .collection-toolbar > .collection-search input { width: 100%; outline: 0; }
 /* The board's controls wrap to a second line before they ever leave the page. */
-.board-toolbar { flex-wrap: wrap; }
-.board-toolbar .toolbar-actions { flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
+/* Search, filters and switches run on in one line and wrap from the left. */
+.board-toolbar { flex-wrap: wrap; justify-content: flex-start; gap: 8px 10px; }
+.collection-toolbar.board-toolbar { flex-direction: row; align-items: center; }
+.board-toolbar .toolbar-actions { display: contents; }
 .board-toolbar .seg { flex: none; flex-wrap: nowrap; }
 .board-toolbar .seg button, .cost-controls .seg button { white-space: nowrap; }
 
@@ -1250,6 +1252,7 @@ dialog.sheet { border-radius: 12px; background: var(--raised); border-color: var
   .toolbar-actions .result-sort select { width: 100%; max-width: none; }
   .home-layout .toolbar-actions .result-sort { flex: 1 1 125px; }
   .task-layout .toolbar-actions .result-sort { flex: 1 1 140px; }
+  .board-toolbar .toolbar-actions .result-sort { flex: 1 1 130px; }
   .dir-row { grid-template-columns: 1fr; gap: 16px; }
   .collection-heading { flex-wrap: wrap; gap: 12px; }
   .task-list { --task-gap: 15px; }
@@ -1532,7 +1535,7 @@ html[lang="en"] .back-place::before { content: "to "; }
 /* English labels run longer: a segment never breaks inside or between its labels, and the leaderboard
    gives the model column the room its longer names need. */
 html[lang="en"] .seg button, html[lang="en"] .seg a { white-space: nowrap; }
-@container board (min-width: 841px) { html[lang="en"] .board .c-model { width: 30%; } }
+@container board (min-width: 621px) { html[lang="en"] .board .c-model { width: 30%; } }
 html[lang="en"] .board .c-range { width: 14%; min-width: 120px; }
 html[lang="en"] .board-nav-group { grid-template-columns: 4.8em minmax(0, 1fr); }
 html[lang="en"] .collection-toolbar .seg { flex-wrap: nowrap; }
