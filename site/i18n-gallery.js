@@ -319,7 +319,7 @@ export default {
   '参与这道题的盲评': 'Review this question', '复制失败': 'Copy failed', '核验状态': 'Verification status',
   '已公开 · {value}': 'Public · {value}', '{count} 个 · {value}': '{count} files · {value}', '{count} 个': '{count} files',
   '显示': 'Show', '隐藏': 'Hide', '左': 'Left', '右': 'Right',
-  '左栏的作品': 'Work in the left pane', '右栏的作品': 'Work in the right pane', '· 正在载入': '· Loading',
+  '左栏的作品': 'Work in the left pane', '右栏的作品': 'Work in the right pane', '正在载入': 'Loading', '· 正在载入': '· Loading',
   '本站快捷键': 'Gallery shortcuts', '切换作品': 'Switch works', '表情': 'Reactions',
   '存疑作品不再接受互动。': 'Questioned works no longer accept reactions.', '默认': 'Default', '看点': 'Highlights',
   '回到题库': 'Back to questions',

@@ -709,12 +709,13 @@ dialog.sheet.shortcuts-sheet { width: min(680px, calc(100% - 32px)); }
   .work-viewer .vbar .vtool-text { display: none; }
   .work-viewer .vbar .vtool:not(.locale-toggle) { width: 36px; padding: 0; }
 }
+/* The picker's name matters more than the count and the back link's full text. */
+@media (max-width: 1000px) { .vcount, .work-viewer .back-place { display: none; } }
 @media (max-width: 860px) {
   .vtool-text, .vdivider { display: none; }
   .vtool { width: 36px; padding: 0; }
   .guide-tools .vtool-text { display: inline; }
   .guide-tools .vtool:not(.icon-only) { width: auto; padding: 0 12px; }
-  .vcount { display: none; }
   .work-viewer .vbar :is(.locale-toggle, .theme-toggle, [data-v="exhibition"], [data-v="share"], [data-v="open"]:has(+ [data-v="full"])) { display: none; }
   .guide-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
   .vback { gap: 0; padding: 0 6px 0 0; }
