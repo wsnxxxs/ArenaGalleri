@@ -1,5 +1,6 @@
-import { $, brandMark, esc, icon, pad, store } from './ui.js';
-import { api } from './platform.js';
+import { $, brandMark, esc, formatDate, icon, pad, store } from './ui.js';
+import { modelName, nextSort, ordered, redraw, sortHead } from './board-tools.js';
+import { apiRemembered, recall, toast } from './platform.js';
 import { textMatches } from './match.js';
 import { formatTokens } from './usage.js';
 
@@ -13,6 +14,7 @@ export const BACKEND_TIERS = [
 const TIER_MAP = new Map(BACKEND_TIERS.map((item) => [item.tier, item]));
 const UNRELIABLE_STORE_KEY = 'backend-board-show-unreliable';
 
+export const backendPath = (tier) => `leaderboard/backend${tier ? `?tier=${encodeURIComponent(String(tier).toUpperCase())}` : ''}`;
 export function backendTierMeta(tier) {
   const key = String(tier ?? '').trim().toUpperCase();
   return TIER_MAP.get(key) ?? null;
@@ -30,24 +32,20 @@ const num = (value) => {
 const formatScore = (value, digits = 2) => (value == null ? '—' : value.toFixed(digits));
 const rowName = (row) => String(row?.name ?? row?.modelName ?? row?.model ?? '').trim();
 const isUnreliableRow = (row) => Boolean(row?.unreliable || row?.status === 'unreliable');
-function rowNote(row, isTier = false) {
+// What the server says about a run, as [paper, words]: one paper's note stands alone.
+function rowNotes(row, isTier = false) {
   const direct = String(row?.note ?? row?.missing ?? row?.remark ?? '').trim();
-  if (direct) return direct;
-  if (isTier) return '';
-  if (Array.isArray(row?.hours) && row.hours.length === 4) {
-    return row.hours.map((h) => `${h}h`).join(' / ');
+  if (direct) return [['', direct]];
+  if (isTier) return [];
+  if (Array.isArray(row?.hours) && row.hours.length === 4) return [['', row.hours.map((h) => `${h}h`).join(' / ')]];
+  const papers = new Map();
+  for (const { tier } of BACKEND_TIERS) {
+    const words = String(row?.[`${tier.toLowerCase()}Note`] ?? '').trim();
+    if (words) papers.set(words, [...(papers.get(words) ?? []), tier]);
   }
-  const parts = [];
-  const timeoutTiers = [];
-  for (const code of ['EZ', 'HD', 'IN', 'AT']) {
-    const n = String(row?.[`${code.toLowerCase()}Note`] ?? '').trim();
-    if (!n) continue;
-    if (n === '超时熔断') timeoutTiers.push(code);
-    else parts.push(`${code}: ${n}`);
-  }
-  if (timeoutTiers.length) parts.unshift(`${timeoutTiers.join('/')} 超时熔断`);
-  return parts.join(' · ');
+  return [...papers].map(([words, tiers]) => [tiers.join('/'), words]);
 }
+const noteHtml = (notes) => notes.map(([papers, words]) => `${papers ? `<span data-i18n-ignore>${esc(papers)}</span> ` : ''}<span>${esc(words)}</span>`).join(' · ');
 
 function tierScore(row, code) {
   const raw = row?.scores?.[code] ?? row?.tiers?.[code] ?? row?.parts?.[code] ?? row?.[code] ?? row?.[code.toLowerCase()];
@@ -93,7 +91,7 @@ function formatBrs(row) {
 function scoreBar(score, max) {
   if (score == null || !(max > 0)) return '';
   const pct = Math.max(0, Math.min(100, (score / max) * 100));
-  return `<span class="range backend-range" aria-hidden="true"><i style="left:0;width:${pct.toFixed(2)}%;background:linear-gradient(90deg, var(--ink), var(--accent))"></i><em style="left:${pct.toFixed(2)}%"></em></span>`;
+  return `<span class="range backend-range" aria-hidden="true"><i style="left:0;width:${pct.toFixed(2)}%;background:var(--ink-2)"></i><em style="left:${pct.toFixed(2)}%"></em></span>`;
 }
 
 function languagePills(languages) {
@@ -115,12 +113,15 @@ function backendNotes(isTier) {
 export function mountBackendBoard(container, ctx = {}) {
   const tier = ctx.tier ? String(ctx.tier).toUpperCase() : null;
   const fallback = ctx.task?.benchmark ?? null;
+  const asked = ctx.state ?? {};
   let destroyed = false;
   let request = null;
   let currentData = null;
-  let query = '';
-  let text = '';
+  let text = asked.q ?? '';
+  let query = text.trim().toLowerCase();
+  let sort = asked.sort || 'score';
   let showUnreliable = store.get(UNRELIABLE_STORE_KEY) !== 'false';
+  const saveState = () => ctx.onState?.({ sort: sort === 'score' ? '' : sort, q: text.trim() });
 
   const resolveModel = (row) => {
     const input = { model: row?.model, modelName: rowName(row), vendor: row?.vendor };
@@ -129,24 +130,11 @@ export function mountBackendBoard(container, ctx = {}) {
     return { name: input.modelName, vendor: input.vendor ?? '', logo: '' };
   };
 
-  const rowSearchText = (row, m, isTier = false) => [rowName(row), m?.vendor, row?.effort, row?.harness, row?.badge, rowNote(row, isTier)].filter(Boolean).join(' ').toLowerCase();
-
-  const modelIdentityCell = (row) => {
-    const m = resolveModel(row);
-    const name = rowName(row) || m.name;
-    const subParts = [
-      m.vendor ? `<span data-i18n-ignore>${esc(m.vendor)}</span>` : '',
-      row?.harness ? `<span data-i18n-ignore>${esc(row.harness)}</span>` : '',
-    ].filter(Boolean);
-    return `<td class="c-model"><span class="board-model">${brandMark(m, 'brand-mark sm')}<span class="board-name"><b data-i18n-ignore>${esc(name)}</b>${row?.effort ? `<span class="badge" data-i18n-ignore>${esc(row.effort)}</span>` : ''}${row?.badge ? `<span class="badge backend-badge" data-i18n-ignore>${esc(row.badge)}</span>` : ''}${subParts.length ? `<small>${subParts.join(' · ')}</small>` : ''}</span></span></td>`;
+  // `extra` lines under the name stand in for the columns a narrow table drops.
+  const modelCell = (row, m, key, extra) => {
+    const sub = [m.vendor, row?.harness].filter(Boolean).map((part) => `<span data-i18n-ignore>${esc(part)}</span>`).join(' · ');
+    return `<td class="c-model"><span class="board-model">${brandMark(m, 'brand-mark sm')}<span class="board-name">${modelName(m, key, rowName(row) || m.name)}${row?.effort ? `<span class="badge" data-i18n-ignore>${esc(row.effort)}</span>` : ''}${row?.badge ? `<span class="badge${isUnreliableRow(row) ? ' provisional' : ''}">${esc(row.badge)}</span>` : ''}${sub ? `<small>${sub}</small>` : ''}${extra}</span></span></td>`;
   };
-
-  const toolbarHtml = () => `<div class="collection-toolbar backend-toolbar">
-    <label class="collection-search">${icon('search')}<input type="search" data-backend-search aria-label="搜索模型、档位、Harness 或备注" placeholder="搜索模型、档位、Harness 或备注" value="${esc(text)}"></label>
-    <div class="toolbar-actions">
-      <label class="board-sample-toggle"><input type="checkbox" data-backend-unreliable${showUnreliable ? ' checked' : ''}><span>显示不可靠参考项（灰测 / V3转算）</span></label>
-    </div>
-  </div>`;
 
   const normalizeTiers = (data) => {
     const raw = Array.isArray(data?.tiers) ? data.tiers : null;
@@ -165,171 +153,70 @@ export function mountBackendBoard(container, ctx = {}) {
     });
   };
 
-  function renderComposite(data) {
-    const tiers = normalizeTiers(data);
-    const allRows = Array.isArray(data?.rows) ? data.rows : [];
-    const allPartial = Array.isArray(data?.partialRows) ? data.partialRows : Array.isArray(data?.partial) ? data.partial : [];
-    const visibleRows = showUnreliable ? allRows : allRows.filter((r) => !isUnreliableRow(r));
-    const visiblePartial = showUnreliable ? allPartial : allPartial.filter((r) => !isUnreliableRow(r));
-
-    const pills = `<div class="backend-tiers" role="navigation" aria-label="后端分卷入口">${tiers.map((item) => `<a class="backend-tier-pill" href="#/leaderboard/backend/${esc(item.slug)}">
-      <div class="backend-tier-top"><span class="backend-tier-code" data-i18n-ignore>${esc(item.tier)}</span><span class="backend-tier-weight">×${item.weight}</span></div>
-      <strong class="backend-tier-name">${esc(item.name)}</strong>
-      <div class="backend-tier-langs">${languagePills(item.languages)}</div>
-      <span class="backend-tier-status">${esc(item.status)}</span>
-    </a>`).join('')}</div>`;
-
-    const header = `<section class="backend-hero">
-      <div class="backend-hero-main">
-        <div class="backend-hero-title">
-          <span class="badge backend-ratio-badge">权重 1 : 2 : 1 : 2</span>
-          <h2><span data-i18n-ignore>${esc(data?.suite ?? data?.benchmark ?? 'AGB-Bench v4.1')}</span> · <span>后端合成总榜</span></h2>
-        </div>
-        <p class="backend-hero-formula"><code data-i18n-ignore>Total = EZ×1 + HD×2 + IN×1 + AT×2</code> · <span>满分 600 / 百分制 100.00</span></p>
-      </div>
-      ${pills}
-    </section>`;
-
-    const bodyRows = visibleRows.map((row, index) => {
-      const rank = showUnreliable && num(row?.rank) != null ? num(row.rank) : index + 1;
-      const m = resolveModel(row);
-      const total = compositeTotal(row);
-      const pct = num(row?.total100 ?? row?.percentScore ?? row?.avgScore ?? row?.score100) ?? (total != null ? total / 6 : null);
-      const noteText = rowNote(row, false);
-      const cls = [isUnreliableRow(row) ? 'is-unreliable' : '', rank === 1 ? 'is-first' : ''].filter(Boolean).join(' ');
-      return `<tr${cls ? ` class="${cls}"` : ''} data-backend-row="${esc(rowSearchText(row, m, false))}">
-        <td class="c-rank${rank <= 3 ? ' is-top' : ''}">${pad(rank)}</td>
-        ${modelIdentityCell(row)}
-        <td class="c-score backend-score-cell">
-          <div class="backend-score-values"><b>${formatScore(total)}</b><small>/ 600</small><span class="backend-pct">${formatScore(pct)} / 100</span></div>
-          ${scoreBar(total, 600)}
-        </td>
-        ${tiers.map((item) => `<td class="c-part">${formatScore(tierScore(row, item.tier))}</td>`).join('')}
-        <td class="c-tokens">${formatTokenValue(row, false)}</td>
-        <td class="c-note">${noteText ? `<span data-i18n-ignore>${esc(noteText)}</span>` : '—'}</td>
+  // One table for the composite and for a single paper; a run that skipped papers keeps its scores in a
+  // group of its own below the ranking.
+  function render(data) {
+    const tiers = tier ? [] : normalizeTiers(data), max = tier ? 100 : 600;
+    const reliable = (list) => (Array.isArray(list) ? list : []).filter((row) => showUnreliable || !isUnreliableRow(row));
+    const rows = reliable(data.rows), partial = tier ? [] : reliable(data.partialRows ?? data.partial);
+    const scoreOf = (row) => tier ? num(row?.score ?? row?.totalScore) : compositeTotal(row);
+    const tokensOf = (row) => num((tier ? row?.tokensM ?? row?.totalTokensM : row?.totalTokensM ?? row?.tokensM) ?? row?.totalTokens ?? row?.tokens);
+    const values = { tokens: tokensOf, brs: (row) => num(row?.brs), ...Object.fromEntries(tiers.map((item) => [item.tier, (row) => tierScore(row, item.tier)])) };
+    const columns = 5 + (tier ? 1 : tiers.length);
+    const rowHtml = (ranked) => (row, index) => {
+      const m = resolveModel(row), score = scoreOf(row), notes = rowNotes(row, Boolean(tier));
+      const rank = !ranked ? null : showUnreliable && num(row?.rank) != null ? num(row.rank) : places.get(row);
+      const pct = tier ? null : num(row?.total100 ?? row?.percentScore ?? row?.avgScore ?? row?.score100) ?? (score != null ? score / 6 : null);
+      const cls = [ranked ? '' : 'is-partial', isUnreliableRow(row) ? 'is-unreliable' : '', rank === 1 ? 'is-first' : ''].filter(Boolean).join(' ');
+      const search = [rowName(row), m?.vendor, row?.effort, row?.harness, row?.badge, ...notes.flat()].filter(Boolean).join(' ').toLowerCase();
+      const key = `${rowName(row)}|${row?.effort ?? ''}|${row?.harness ?? ''}|${index}`;
+      const papers = tiers.length ? `<small class="board-parts" data-i18n-ignore>${tiers.map((item) => `<span class="board-part">${item.tier} ${formatScore(tierScore(row, item.tier), 1)}</span>`).join(' · ')}</small>` : '';
+      return `<tr${cls ? ` class="${cls}"` : ''} data-backend-row="${esc(search)}">
+        <td class="c-rank${rank && rank <= 3 ? ' is-top' : ''}">${rank ? pad(rank) : '—'}</td>
+        ${modelCell(row, m, key, `${papers}${notes.length ? `<small class="board-remark">${noteHtml(notes)}</small>` : ''}`)}
+        <td class="c-score"><span class="backend-score-values"><b>${formatScore(score)}</b>${pct == null || !ranked ? '' : `<small>${formatScore(pct)} / 100</small>`}</span>${ranked ? scoreBar(score, max) : ''}</td>
+        ${tier ? `<td class="c-brs">${formatBrs(row)}</td>` : tiers.map((item) => `<td class="c-part">${formatScore(tierScore(row, item.tier))}</td>`).join('')}
+        <td class="c-tokens">${formatTokenValue(row, Boolean(tier))}</td>
+        <td class="c-note">${notes.length ? noteHtml(notes) : '—'}</td>
       </tr>`;
-    }).join('');
-
-    const tableHtml = visibleRows.length
-      ? `<div class="board-wrap"><table class="board backend-table">
-          <thead><tr>
-            <th class="c-rank" scope="col">名次</th>
-            <th class="c-model" scope="col">模型 · 档位 · Harness</th>
-            <th class="c-score" scope="col">合成总分 / 600</th>
-            <th class="c-part" scope="col">EZ ×1 <small data-i18n-ignore>Python</small></th>
-            <th class="c-part" scope="col">HD ×2 <small data-i18n-ignore>Go+C</small></th>
-            <th class="c-part" scope="col">IN ×1 <small data-i18n-ignore>Python</small></th>
-            <th class="c-part" scope="col">AT ×2 <small data-i18n-ignore>Python</small></th>
-            <th class="c-tokens" scope="col">总 Token</th>
-            <th class="c-note" scope="col">备注</th>
-          </tr></thead>
-          <tbody>${bodyRows}</tbody>
+    };
+    const places = new Map(rows.map((row, index) => [row, index + 1]));
+    const table = rows.length || partial.length
+      ? `<div class="board-wrap is-fit"><table class="board backend-table">
+          <thead><tr><th class="c-rank" scope="col">名次</th><th class="c-model" scope="col">模型 · 档位 · Harness</th>
+            ${sortHead('c-score', 'score', tier ? '得分 / 100' : '合成总分 / 600', sort)}
+            ${tier ? sortHead('c-brs', 'brs', 'BRS 健康度', sort) : tiers.map((item) => sortHead('c-part', item.tier, `${item.tier} ×${item.weight}`, sort)).join('')}
+            ${sortHead('c-tokens', 'tokens', tier ? 'Token' : '总 Token', sort)}<th class="c-note" scope="col">备注</th></tr></thead>
+          <tbody>${ordered(rows, sort, values).map(rowHtml(true)).join('')}</tbody>
+          ${partial.length ? `<tbody class="board-group is-open" data-backend-partial>
+            <tr class="board-group-head"><th colspan="${columns}" scope="rowgroup"><p><b>未完赛参考（缺卷）</b><span class="board-group-count">${partial.length}</span><span class="board-group-note">缺卷或仅测单卷的模型不计入 4 卷合成总榜名次，仅作横向参考。</span></p></th></tr>
+            ${ordered(partial, sort, values).map(rowHtml(false)).join('')}</tbody>` : ''}
         </table></div>`
-      : `<div class="board-empty"><p class="board-empty-title">暂无可显示的模型条目</p><p>勾选「显示不可靠参考项（灰测 / V3转算）」或等待新数据发布。</p></div>`;
-
-    const partialRowsHtml = visiblePartial.map((row) => {
-      const m = resolveModel(row);
-      const total = compositeTotal(row);
-      const noteText = rowNote(row, false);
-      return `<tr class="is-partial${isUnreliableRow(row) ? ' is-unreliable' : ''}" data-backend-row="${esc(rowSearchText(row, m, false))}">
-        <td class="c-rank">—</td>
-        ${modelIdentityCell(row)}
-        <td class="c-score backend-score-cell">
-          <div class="backend-score-values"><b>${formatScore(total)}</b><small>/ 600</small></div>
-        </td>
-        ${tiers.map((item) => `<td class="c-part">${formatScore(tierScore(row, item.tier))}</td>`).join('')}
-        <td class="c-tokens">${formatTokenValue(row, false)}</td>
-        <td class="c-note">${noteText ? `<span data-i18n-ignore>${esc(noteText)}</span>` : '—'}</td>
-      </tr>`;
-    }).join('');
-
-    const partialSection = visiblePartial.length
-      ? `<section class="backend-partial" data-backend-partial>
-          <div class="backend-partial-head"><h3>未完赛参考（缺卷）</h3><p>缺卷或仅测单卷的模型不计入 4 卷合成总榜名次，仅作横向参考。</p></div>
-          <div class="board-wrap"><table class="board backend-table is-partial">
-            <thead><tr>
-              <th class="c-rank" scope="col">名次</th>
-              <th class="c-model" scope="col">模型 · 档位 · Harness</th>
-              <th class="c-score" scope="col">已测总分</th>
-              <th class="c-part" scope="col">EZ ×1</th>
-              <th class="c-part" scope="col">HD ×2</th>
-              <th class="c-part" scope="col">IN ×1</th>
-              <th class="c-part" scope="col">AT ×2</th>
-              <th class="c-tokens" scope="col">总 Token</th>
-              <th class="c-note" scope="col">备注</th>
-            </tr></thead>
-            <tbody>${partialRowsHtml}</tbody>
-          </table></div>
-        </section>`
-      : '';
-
-    return `<div class="backend-board">${header}${toolbarHtml()}${tableHtml}
+      : '<div class="board-empty"><p class="board-empty-title">暂无可显示的模型条目</p><p>勾选「显示不可靠参考项（灰测 / V3转算）」或等待新数据发布。</p></div>';
+    return `<div class="backend-board">${tier ? tierLead(data) : compositeLead(tiers)}
+      <div class="collection-toolbar board-toolbar"><label class="collection-search">${icon('search')}<input type="search" data-backend-search aria-label="搜索模型、档位、Harness 或备注" placeholder="搜索模型、档位、Harness 或备注" value="${esc(text)}"></label></div>
+      <div class="board-status">${data?.updatedAt ? `<p class="board-meta"><span>数据日期</span> <time data-i18n-date="${esc(data.updatedAt)}">${esc(formatDate(data.updatedAt))}</time></p>` : ''}
+        <label class="board-sample-toggle"><input type="checkbox" data-backend-unreliable${showUnreliable ? ' checked' : ''}><span>显示不可靠参考项（灰测 / V3转算）</span></label>
+        ${ctx.onState ? `<button class="text-action" type="button" data-board-copy>${icon('link')}<span>复制链接</span></button>` : ''}</div>
+      ${table}
       <p class="muted filter-empty" data-backend-none hidden>没有匹配的模型，请换个关键词。</p>
-      ${partialSection}${backendNotes(false)}</div>`;
+      ${backendNotes(Boolean(tier))}</div>`;
   }
 
-  function renderTier(data) {
-    const base = backendTierMeta(data?.tier ?? tier) ?? { tier, slug: String(tier).toLowerCase(), name: data?.name ?? tier, weight: 1, languages: ['Python'], languageLabel: 'Python', status: '' };
-    const languages = Array.isArray(data?.languages) && data.languages.length ? data.languages : base.languages;
-    const weight = num(data?.weight) ?? base.weight;
-    const tierInfo = Array.isArray(data?.tiers) ? data.tiers.find((t) => String(t?.code ?? t?.tier ?? '').toUpperCase() === base.tier) : null;
-    const status = data?.statusLabel ?? tierInfo?.statusLabel ?? data?.status ?? base.status;
-    const tierName = data?.name ?? tierInfo?.name ?? data?.tierName ?? base.name;
-    const allRows = Array.isArray(data?.rows) ? data.rows : [];
-    const visibleRows = showUnreliable ? allRows : allRows.filter((r) => !isUnreliableRow(r));
-
-    const header = `<section class="backend-hero is-tier">
-      <div class="backend-hero-main">
-        <div class="backend-hero-title">
-          <span class="backend-tier-code" data-i18n-ignore>${esc(base.tier)}</span>
-          <h2><span>${esc(tierName)}</span></h2>
-          <div class="backend-tier-langs">${languagePills(languages)}</div>
-        </div>
-        <p class="backend-hero-meta">
-          <span>总榜权重 ×${weight}</span>
-          ${status ? ` · <span>${esc(status)}</span>` : ''}
-          · <span data-i18n-ignore>${esc(data?.suite ?? data?.benchmark ?? 'AGB-Bench v4.1')}</span>
-        </p>
-      </div>
-      <a class="btn sm" href="#/leaderboard/backend">查看合成总榜 (1:2:1:2)${icon('right')}</a>
-    </section>`;
-
-    const bodyRows = visibleRows.map((row, index) => {
-      const rank = showUnreliable && num(row?.rank) != null ? num(row.rank) : index + 1;
-      const m = resolveModel(row);
-      const score = num(row?.score ?? row?.totalScore);
-      const noteText = rowNote(row, true);
-      const cls = [isUnreliableRow(row) ? 'is-unreliable' : '', rank === 1 ? 'is-first' : ''].filter(Boolean).join(' ');
-      return `<tr${cls ? ` class="${cls}"` : ''} data-backend-row="${esc(rowSearchText(row, m, true))}">
-        <td class="c-rank${rank <= 3 ? ' is-top' : ''}">${pad(rank)}</td>
-        ${modelIdentityCell(row)}
-        <td class="c-score backend-score-cell">
-          <div class="backend-score-values"><b>${formatScore(score)}</b><small>/ 100</small></div>
-          ${scoreBar(score, 100)}
-        </td>
-        <td class="c-brs">${formatBrs(row)}</td>
-        <td class="c-tokens">${formatTokenValue(row, true)}</td>
-        <td class="c-note">${noteText ? `<span data-i18n-ignore>${esc(noteText)}</span>` : '—'}</td>
-      </tr>`;
-    }).join('');
-
-    const tableHtml = visibleRows.length
-      ? `<div class="board-wrap"><table class="board backend-table is-tier">
-          <thead><tr>
-            <th class="c-rank" scope="col">名次</th>
-            <th class="c-model" scope="col">模型 · 档位 · Harness</th>
-            <th class="c-score" scope="col">得分 / 100</th>
-            <th class="c-brs" scope="col">BRS 健康度</th>
-            <th class="c-tokens" scope="col">Token</th>
-            <th class="c-note" scope="col">备注</th>
-          </tr></thead>
-          <tbody>${bodyRows}</tbody>
-        </table></div>`
-      : `<div class="board-empty"><p class="board-empty-title">暂无可显示的模型条目</p><p>勾选「显示不可靠参考项（灰测 / V3转算）」或等待新数据发布。</p></div>`;
-
-    return `<div class="backend-board">${header}${toolbarHtml()}${tableHtml}
-      <p class="muted filter-empty" data-backend-none hidden>没有匹配的模型，请换个关键词。</p>
-      ${backendNotes(true)}</div>`;
+  // The page heading names the board, so the lines above the table hold only what it adds.
+  const compositeLead = (tiers) => `<p class="backend-formula"><code data-i18n-ignore>Total = ${tiers.map((item) => `${item.tier}×${item.weight}`).join(' + ')}</code><span>满分 600 / 百分制 100.00</span></p>
+    <nav class="backend-tiers" aria-label="后端分卷入口">${tiers.map((item) => `<a class="backend-tier-pill" href="#/leaderboard/backend/${esc(item.slug)}">
+      <span class="backend-tier-top"><span class="backend-tier-code" data-i18n-ignore>${esc(item.tier)}</span><span class="backend-tier-weight">×${item.weight}</span></span>
+      <strong class="backend-tier-name">${esc(item.name)}</strong>
+      <span class="backend-tier-langs">${languagePills(item.languages)}<span class="backend-tier-status">${esc(item.status)}</span></span>
+    </a>`).join('')}</nav>`;
+  function tierLead(data) {
+    const base = backendTierMeta(data?.tier ?? tier);
+    const info = Array.isArray(data?.tiers) ? data.tiers.find((item) => String(item?.code ?? item?.tier ?? '').toUpperCase() === base?.tier) : null;
+    const languages = Array.isArray(data?.languages) && data.languages.length ? data.languages : info?.languages ?? base?.languages;
+    const status = data?.statusLabel ?? info?.statusLabel ?? data?.status ?? base?.status;
+    return `<div class="backend-formula"><span class="backend-tier-langs">${languagePills(languages)}</span><span>总榜权重 ×${num(data?.weight) ?? base?.weight ?? 1}</span>${status ? `<span>${esc(status)}</span>` : ''}
+      <a class="text-link" href="#/leaderboard/backend">查看合成总榜${icon('right')}</a></div>`;
   }
 
   function applyQuery() {
@@ -352,24 +239,23 @@ export function mountBackendBoard(container, ctx = {}) {
   function draw(data) {
     if (destroyed) return;
     currentData = data;
-    const typing = document.activeElement?.matches?.('[data-backend-search]');
-    const toggling = document.activeElement?.matches?.('[data-backend-unreliable]');
-    container.innerHTML = tier ? renderTier(data) : renderComposite(data);
-    if (typing) $('[data-backend-search]', container)?.focus();
-    if (toggling) $('[data-backend-unreliable]', container)?.focus();
+    redraw(container, render(data));
     applyQuery();
     ctx.onLoad?.(data);
   }
 
   function load() {
     if (destroyed) return Promise.resolve();
-    const path = tier ? `leaderboard/backend?tier=${encodeURIComponent(tier)}` : 'leaderboard/backend';
+    const path = backendPath(tier);
     if (request?.path === path) return request.promise;
     request?.controller.abort();
     const controller = new AbortController();
     const reading = { path, controller, promise: null };
     request = reading;
     container.setAttribute('aria-busy', 'true');
+    // A board read before draws at once; the fresh answer replaces it only when it differs.
+    const known = recall(path);
+    if (known && known !== currentData) draw(known);
     // As in leaderboard.js: the deadline also covers reading the body, and a timeout shows its own message.
     let reject;
     const cancelled = new Promise((_, fail) => { reject = fail; });
@@ -377,13 +263,13 @@ export function mountBackendBoard(container, ctx = {}) {
     const timer = setTimeout(() => controller.abort(new DOMException('连接超时，请重试。', 'TimeoutError')), 15000);
     reading.promise = (async () => {
       try {
-        const data = await Promise.race([api(path, { signal: controller.signal }), cancelled]);
+        const data = await Promise.race([apiRemembered(path, { signal: controller.signal }), cancelled]);
         if (destroyed || request !== reading || controller.signal.aborted) return;
         if (!data || !Array.isArray(data.rows)) throw new Error('服务暂时不可用，请稍后重试。');
-        draw(data);
+        if (JSON.stringify(data) !== JSON.stringify(currentData)) draw(data);
         return data;
       } catch (error) {
-        if (error?.name === 'AbortError' || destroyed || request !== reading) return;
+        if (error?.name === 'AbortError' || destroyed || request !== reading || currentData) return;
         if (tier && fallback && Array.isArray(fallback.rows)) {
           const data = { ...fallback, tier };
           draw(data);
@@ -406,6 +292,7 @@ export function mountBackendBoard(container, ctx = {}) {
     text = event.target.value;
     query = text.trim().toLowerCase();
     applyQuery();
+    saveState();
   };
 
   const onChange = (event) => {
@@ -416,7 +303,16 @@ export function mountBackendBoard(container, ctx = {}) {
   };
 
   const onClick = (event) => {
-    if (event.target.closest('[data-backend-retry]')) void load();
+    if (event.target.closest('[data-backend-retry]')) return void load();
+    if (event.target.closest('[data-board-copy]')) {
+      ctx.flushState?.();
+      return void navigator.clipboard?.writeText(location.href).then(() => toast('已复制链接'), () => {});
+    }
+    const column = event.target.closest('[data-board-sort]');
+    if (!column) return;
+    sort = nextSort(sort, column.dataset.boardSort, column.dataset.boardSort === 'tokens');
+    saveState();
+    if (currentData) draw(currentData);
   };
 
   container.addEventListener('input', onInput);

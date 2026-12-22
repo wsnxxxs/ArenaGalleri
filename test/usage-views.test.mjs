@@ -19,7 +19,7 @@ function globals() {
 }
 // A container whose cost body (the part the leaderboard redraws on search) is a separate node.
 const box = () => {
-  const body = { innerHTML: '' };
+  const body = { innerHTML: '', querySelectorAll: () => [], querySelector: () => null };
   return Object.assign(new EventTarget(), { innerHTML: '', body, setAttribute() {}, removeAttribute() {}, querySelectorAll: () => [], classList: { add() {}, remove() {} },
     querySelector(selector) { return selector === '[data-cost-body]' && this.innerHTML.includes('data-cost-body') ? body : null; } });
 };
@@ -180,7 +180,7 @@ test('the leaderboard gains a cost column and a cost chart only when amounts are
     assert.equal(calls, 1);
     const on = await draw(data.pricing);
     assert.equal((on.match(/<td class="c-cost">/g) ?? []).length, 8);
-    assert.match(on, /<th class="c-cost" scope="col">花费<\/th>/);
+    assert.match(on, /<th class="c-cost" scope="col"><button [^>]*data-board-sort="cost"><span>花费<\/span>/);
     assert.match(on, /data-board-view="cost" aria-pressed="false"/);
     assert.match(on, /<span class="badge cost-tag">前沿<\/span>/);
     assert.match(on, /¥[\d.]+ \/ 件 · 5 件/);
@@ -230,8 +230,19 @@ test('the chart takes only positive costs, and the pricing read happens once eve
     const { scatter } = await import('../site/cost-chart.js');
     const svg = scatter([{ key: 'z', name: 'Z', x: 0, y: 1000 }, { key: 'a', name: 'A', x: 1, y: 1100 }, { key: 'b', name: 'B', x: 2, y: 1050 }]);
     assert.match(svg, /<svg class="cost-chart"/);
-    assert.doesNotMatch(svg, /<title>Z /, 'the zero point is not drawn');
-    assert.match(scatter([{ name: 'Large', x: 100, y: 1050 }]), /<title>Large · 100×/);
+    assert.doesNotMatch(svg, /data-name="Z"/, 'the zero point is not drawn');
+    assert.match(scatter([{ name: 'Large', x: 100, y: 1050 }]), /data-name="Large" data-cost="100×" data-score="1,050"/);
+    // Names on the chart never cover one another, a dot or the edge; one without room is left out.
+    const { placeNames } = await import('../site/cost-chart.js');
+    const crowd = Array.from({ length: 9 }, (_, i) => ({ x: 60 + i * 9, y: 200 - i * 6, name: `Configuration ${i}` }));
+    const room = { left: 40, right: 400, top: 10, bottom: 300 }, placed = placeNames(crowd, crowd, room);
+    assert.ok(placed.length > 0 && placed.length < crowd.length);
+    const apart = ([a1, b1, a2, b2], [c1, d1, c2, d2]) => a2 <= c1 || c2 <= a1 || b2 <= d1 || d2 <= b1;
+    for (const [i, { box }] of placed.entries()) {
+      assert.ok(box[0] >= room.left && box[2] <= room.right && box[1] >= room.top && box[3] <= room.bottom);
+      assert.ok(placed.slice(i + 1).every((other) => apart(box, other.box)));
+      assert.ok(crowd.every((dot) => apart(box, [dot.x - 4, dot.y - 4, dot.x + 4, dot.y + 4])));
+    }
     assert.equal(scatter([{ key: 'z', name: 'Z', x: 0, y: 1000 }]), '');
     // A frontier step from zero cost has no ratio: it says where it starts and gives the score difference.
     const { frontierSteps } = await import('../site/cost-chart.js');

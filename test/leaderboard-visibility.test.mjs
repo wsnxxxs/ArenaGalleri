@@ -122,16 +122,19 @@ test('v3 boards drop the work switch, fold partial and watch groups, show ranges
         ? [{ ...stats, key: 'thin', model: 'thin', modelName: 'Claude Watch', score: 1070, interval: 94.4, intervalVotes: 50, tasks: 5, reasons: ['coverage'] }]
         : [{ ...stats, key: 'few', model: 'few', modelName: 'Few Tasks', score: 1010, interval: 120, tasks: 2, taskShare: 0.7, effectiveVoters: 8.6, reasons: ['tasks', 'task-share', 'voters'] }] });
   };
+  const built = [];
   // Enough of a DOM for the search: rows, groups and the "found in" line are read back from the rendered markup.
   const fakeDom = (container) => {
     let parsed = { html: null };
+    const rowsOf = (html) => [...html.matchAll(/data-board-row="([^"]*)" data-board-in="(\w+)"/g)]
+      .map(([, text, group]) => ({ dataset: { boardRow: text, boardIn: group }, hidden: false }));
     const parse = () => {
       if (parsed.html === container.innerHTML) return parsed;
-      const rows = [...container.innerHTML.matchAll(/data-board-row="([^"]*)" data-board-in="(\w+)"/g)]
-        .map(([, text, group]) => ({ dataset: { boardRow: text, boardIn: group }, hidden: false }));
+      const rows = rowsOf(container.innerHTML);
       const groups = [...container.innerHTML.matchAll(/<tbody class="[^"]*" data-board-group="(\w+)"|<tbody data-board-group="(\w+)"/g)].map(([, a, b]) => {
         const toggle = { expanded: null, setAttribute(_, value) { this.expanded = value; } };
-        const group = { dataset: { boardGroup: a ?? b }, open: null, toggle, querySelector: () => toggle };
+        const group = { dataset: { boardGroup: a ?? b }, open: null, toggle, querySelector: () => toggle,
+          insertAdjacentHTML(_, html) { parsed.rows.push(...rowsOf(html)); built.push(html); } };
         group.classList = { toggle: (_, on) => { group.open = on; } };
         return group;
       });
@@ -140,7 +143,8 @@ test('v3 boards drop the work switch, fold partial and watch groups, show ranges
     };
     Object.assign(container, {
       querySelectorAll: selector => selector === '[data-board-row]' ? parse().rows : selector === 'tbody[data-board-group]' ? parse().groups : [],
-      querySelector: selector => selector === '[data-board-found]' ? parse().found : selector === '[data-board-none]' ? parse().none : null,
+      querySelector: selector => selector === '[data-board-found]' ? parse().found : selector === '[data-board-none]' ? parse().none
+        : parse().groups.find(group => selector === `tbody[data-board-group="${group.dataset.boardGroup}"]`) ?? null,
       state: parse,
     });
     return container;
@@ -157,10 +161,13 @@ test('v3 boards drop the work switch, fold partial and watch groups, show ranges
     assert.equal(visibleRows, 2, 'works below five no longer hide ranked rows');
     assert.match(html, /<td class="c-rank is-top">01<\/td>/, 'a single possible place has no range');
     assert.match(html, /<td class="c-rank is-top">02<small class="rank-range">2–8<\/small><\/td>/);
+    assert.doesNotMatch(html, /Claude Partial|Claude Watch/, 'folded groups build no rows until they are needed');
     // Each group explains its own score: ranked composite rows are combined, composite watch rows are pooled references.
-    const tip = (name) => html.match(new RegExp(`<tr class="[^"]*" data-board-row="${name}[^]*?<td class="c-score">([^]*?)</td>`))[1];
-    assert.match(tip('solo'), /^<span class="score-tip"><button type="button" class="score-tip-btn" data-score-tip aria-describedby="(board-tip-\d+-\d+)"><b><span data-i18n-number="1181">1181<\/span><\/b><small>±<span data-i18n-number="30">30<\/span><\/small><\/button><span class="score-tip-text" role="tooltip" id="\1">三类区间合成，已含投票和换题的波动<\/span>/);
-    assert.match(tip('claude watch'), /role="tooltip" id="[^"]+">混合池参考分，不参与综合排名；投票 ±50，换题 ±80<\/span>/);
+    const tip = (name) => (html + built.join('')).match(new RegExp(`<tr class="[^"]*" data-board-row="${name}[^]*?<td class="c-score">([^]*?)</td>`))[1];
+    assert.match(tip('solo'), /^<span class="score-tip"><button type="button" class="score-tip-btn" data-score-tip="solo" aria-describedby="(board-tip-\d+-\d+)"><b><span data-i18n-number="1181">1181<\/span><\/b><small>±<span data-i18n-number="30">30<\/span><\/small><\/button><span class="score-tip-text" role="tooltip" id="\1"><span>真实水平约 95% 可能在 1150–1211 分<\/span><span>三类区间合成，已含投票和换题的波动<\/span><\/span>/);
+    board.search('claude');
+    board.search('');
+    assert.match(tip('claude watch'), /<span>混合池参考分，不参与综合排名；投票 ±50，换题 ±80<\/span>/);
     assert.doesNotMatch(tip('claude watch'), /三类区间合成/);
     assert.equal(tip('claude partial'), '—');
     assert.doesNotMatch(html, /<td class="c-score" title=/, 'explanations are focusable, not hover-only titles');
@@ -171,8 +178,8 @@ test('v3 boards drop the work switch, fold partial and watch groups, show ranges
       assert.match(html, new RegExp(`<tbody class="board-group" data-board-group="${group}">`), `${group} starts folded`);
       assert.match(html, new RegExp(`data-board-group-toggle="${group}" aria-expanded="false">.*<b>${title}</b><span class="board-group-count" data-i18n-number="1">1</span>`));
     }
-    assert.match(html, /<td class="c-part is-missing"><small>未达标<\/small><\/td>/);
-    assert.match(html, /<td class="c-reason" colspan="3"><span>没有哪一类达标<\/span><\/td>/);
+    assert.match(built.join(''), /<td class="c-part is-missing"><small>未达标<\/small><\/td>/);
+    assert.match(built.join(''), /<td class="c-reason" colspan="3"><span>没有哪一类达标<\/span><\/td>/);
     const open = () => Object.fromEntries(container.state().groups.map(group => [group.dataset.boardGroup, group.open]));
     assert.deepEqual(open(), { ranked: true, partial: false, watch: false });
     board.search('claude');
@@ -181,6 +188,7 @@ test('v3 boards drop the work switch, fold partial and watch groups, show ranges
     assert.deepEqual(open(), { ranked: true, partial: true, watch: true }, 'groups with matches open while searching');
     assert.equal(state.found.hidden, false);
     assert.match(state.found.innerHTML, /^<span>搜索结果<\/span> · <span>未覆盖全部大类<\/span> <span data-i18n-number="1">1<\/span> · <span>观察区<\/span>/);
+    assert.match(state.found.innerHTML, /data-board-locate/);
     assert.doesNotMatch(state.found.innerHTML, /已排名/);
     board.search('');
     assert.deepEqual(open(), { ranked: true, partial: false, watch: false });
@@ -202,9 +210,10 @@ test('v3 boards drop the work switch, fold partial and watch groups, show ranges
     await category.ready;
     assert.equal(reads.at(-1), '/api/leaderboard/next?by=config&category=%E5%BB%BA%E6%A8%A1', 'category boards default to configurations');
     assert.doesNotMatch(scoped.innerHTML, /data-board-group="partial"|c-part/);
-    assert.match(scoped.innerHTML, /role="tooltip" id="[^"]+">投票 ±24，换题 ±32<\/span>/);
+    assert.match(scoped.innerHTML, /<span>投票 ±24，换题 ±32<\/span>/);
+    category.search('few');
     // Numbers keep their units on one line: every space inside a reason is a no-break space.
-    assert.match(scoped.innerHTML, /<span>2\u00a0道题，不足\u00a03\u00a0道<\/span><span> · <\/span><span>单题占\u00a070%，超过\u00a050%<\/span><span> · <\/span><span>有效投票者\u00a08\u00a0人，不足\u00a010\u00a0人<\/span>/);
+    assert.match(built.at(-1), /<span>2\u00a0道题，不足\u00a03\u00a0道<\/span><span> · <\/span><span>单题占\u00a070%，超过\u00a050%<\/span><span> · <\/span><span>有效投票者\u00a08\u00a0人，不足\u00a010\u00a0人<\/span>/);
     category.destroy();
   } finally { Object.assign(globalThis, original); }
 });

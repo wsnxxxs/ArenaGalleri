@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const source = readFileSync(new URL('../site/leaderboard.js', import.meta.url), 'utf8');
+const source = ['board-tools', 'leaderboard'].map(name => readFileSync(new URL(`../site/${name}.js`, import.meta.url), 'utf8')).join('\n');
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 const data = (tag = 'fresh') => ({ by: 'config', rows: [], unranked: [], totals: { votes: 3, voters: 2 }, tag });
@@ -81,6 +81,35 @@ test('a malformed remembered board cannot poison retries, and a valid stale boar
   assert.match(e.container.innerHTML, /每 10 分钟更新一次/);
   assert.match(e.container.innerHTML, /offline[\s\S]*data-board-retry/);
   e.board.destroy();
+});
+
+test('a refresh with the same ranking moves only the time and never redraws the board', async () => {
+  const board = { ...data(), updatedAt: '2026-12-22T00:00:00Z', nextUpdateAt: '2026-12-22T00:10:00Z' };
+  const time = {};
+  const e = environment(null, undefined, {}, { formatTime: String, $: selector => selector === '[data-board-updated]' ? time : null });
+  e.reads[0].resolve(board); await e.board.ready;
+  assert.equal(e.rendered.length, 1);
+  const again = e.board.reload();
+  e.reads[1].resolve({ ...board, updatedAt: '2026-12-22T00:10:00Z', nextUpdateAt: '2026-12-22T00:20:00Z' }); await again;
+  assert.equal(e.rendered.length, 1, 'neither the remembered copy nor the same ranking is drawn again');
+  assert.equal(time.dateTime, '2026-12-22T00:10:00Z');
+  const changed = e.board.reload();
+  e.reads[2].resolve({ ...board, totals: { votes: 4, voters: 2 } }); await changed;
+  assert.equal(e.rendered.length, 2);
+  e.board.destroy();
+});
+
+test('columns sort largest first, then smallest, then return to the board order, with unknown values last', () => {
+  const tools = {};
+  vm.runInNewContext(`${source.replace(/^import .*$/gm, '').replace(/^export /gm, '')}\nObject.assign(tools, { nextSort, ordered });`, { tools, document: {} });
+  const rows = [{ id: 'a', games: 5 }, { id: 'b', games: null }, { id: 'c', games: 9 }];
+  const ids = sort => [...tools.ordered(rows, sort, { games: row => row.games })].map(row => row.id).join('');
+  assert.deepEqual(['score', '-score', 'games', '-games', 'gone'].map(ids), ['abc', 'cba', 'cab', 'acb', 'abc']);
+  assert.equal(tools.nextSort('score', 'games'), 'games');
+  assert.equal(tools.nextSort('games', 'games'), '-games');
+  assert.equal(tools.nextSort('-games', 'games'), 'score');
+  assert.equal(tools.nextSort('score', 'cost', true), '-cost');
+  assert.equal(tools.nextSort('score', 'score'), '-score');
 });
 
 test('the guided trial build reads the next scoring for public boards and the current one for curated boards', async () => {

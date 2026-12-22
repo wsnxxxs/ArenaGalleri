@@ -977,6 +977,11 @@ button.ref-tile:hover img.is-loaded { transform: scale(1.045); }
 .collection-toolbar > .collection-search:hover { border-color: var(--card-edge-hover); }
 .collection-toolbar > .collection-search:focus-within { border-color: var(--ink-2); background: var(--raised); box-shadow: inset 0 1px 0 var(--pvc-rim), var(--elev-1); }
 .collection-toolbar > .collection-search input { width: 100%; outline: 0; }
+/* The board's controls wrap to a second line before they ever leave the page. */
+.board-toolbar { flex-wrap: wrap; }
+.board-toolbar .toolbar-actions { flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
+.board-toolbar .seg { flex: none; flex-wrap: nowrap; }
+.board-toolbar .seg button, .cost-controls .seg button { white-space: nowrap; }
 
 /* Cards: the model is the title, the work's own name a grey line under it. */
 .result-model b { color: var(--ink); font: 600 15px/1.45 var(--sans); }
@@ -1361,6 +1366,25 @@ dialog.sheet { border-radius: 12px; background: var(--raised); border-color: var
   .platform-layout .toolbar-actions .result-sort { flex: 1 1 calc(33.333% - 6px); min-width: 96px; }
   .platform-layout .toolbar-actions .result-sort select { height: 34px; padding-inline: 8px 22px; font-size: 12px; }
   .platform-layout .toolbar-actions > .seg { flex: 0 0 auto; }
+  /* Filters pair up in two columns; the unit switch fills the free cell or a row of its own. */
+  .platform-layout .board-toolbar .toolbar-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .platform-layout .board-toolbar .toolbar-actions .result-sort select { height: 38px; }
+  .platform-layout .board-toolbar > .collection-search { height: 38px; }
+  .board-toolbar .seg:nth-child(odd) { grid-column: 1 / -1; }
+  .board-toolbar .seg button { flex: 1 1 auto; min-height: 32px; padding: 0 4px; font-size: 11.5px; }
+  .board-cadence { display: none; }
+  /* The ranking belongs on the first screen: the intro moves to 计分方法, the counts share one line and
+     each group of boards is one strip behind its name. */
+  .app-layout:has(.board-nav-groups) .side-intro { display: none; }
+  .app-layout:has(.board-nav-groups) .side-stats { gap: 2px 14px; margin: 6px 0 0; }
+  .app-layout:has(.board-nav-groups) .side-stats div { flex-direction: row-reverse; align-items: baseline; gap: 5px; }
+  .app-layout:has(.board-nav-groups) .side-stats dd { font-size: 14px; }
+  .board-nav-groups { gap: 2px; margin: 10px 0 0; }
+  .board-nav-group { display: grid; grid-template-columns: 3.4em minmax(0, 1fr); align-items: center; }
+  .board-nav-group .board-nav-title { margin: 0; letter-spacing: 0; }
+  .board-nav-group .section-nav { margin: 0 -16px 0 0; padding: 2px 16px 2px 0; }
+  .collection-heading + .block:has(> [data-board]) { padding-top: 0; }
+  .backend-tiers { display: none; }
   .task-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding-top: 14px; }
   .question-visual { max-height: 160px; }
   .topbar-tools { gap: 6px; }
@@ -1508,8 +1532,9 @@ html[lang="en"] .back-place::before { content: "to "; }
 /* English labels run longer: a segment never breaks inside or between its labels, and the leaderboard
    gives the model column the room its longer names need. */
 html[lang="en"] .seg button, html[lang="en"] .seg a { white-space: nowrap; }
-html[lang="en"] .board .c-model { width: 30%; }
+@container board (min-width: 841px) { html[lang="en"] .board .c-model { width: 30%; } }
 html[lang="en"] .board .c-range { width: 14%; min-width: 120px; }
+html[lang="en"] .board-nav-group { grid-template-columns: 4.8em minmax(0, 1fr); }
 html[lang="en"] .collection-toolbar .seg { flex-wrap: nowrap; }
 html[lang="en"] .board th { letter-spacing: .02em; }
 html[lang="en"] .home-verse { font-family: var(--sans); }
