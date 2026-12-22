@@ -4,13 +4,13 @@ import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import vm from 'node:vm';
+import { retryRead } from '../site/platform-api.js';
 
 const html = readFileSync(new URL('../site/index.html', import.meta.url), 'utf8');
 const app = readFileSync(new URL('../site/app.js', import.meta.url), 'utf8');
 const early = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
   .map((match) => match[1]).find((source) => source.includes('globalThis.GALLERY_BOOT ='));
-const start = app.indexOf('  const requests = requestPlatform();', app.lastIndexOf('\ntry {'));
-const read = app.slice(start, app.indexOf('\n  PACK =', start));
+const read = `${app.slice(app.indexOf('const readData ='), app.indexOf('async function start()'))}\nDATA = await readData();`;
 
 const pending = () => {
   let resolve;
@@ -32,7 +32,8 @@ async function fixture(run, { stalled = true } = {}) {
   const baseURI = `http://127.0.0.1:${server.address().port}/`;
   const timeouts = [];
   const context = {
-    URL, document: { baseURI }, DATA: undefined, requestPlatform: () => ({}),
+    URL, document: { baseURI }, DATA: undefined,
+    retryRead: (attempt) => retryRead(attempt, { delays: [1], budget: 45000, timeout: 15000 }),
     SAME_PROMPT_CONFIG: { apiBaseUrl: `${baseURI}api/` },
     // Advance the application's deadline explicitly after the native body reader starts.
     // A slow CI connection must not turn a body-timeout test into a pre-header timeout.
@@ -71,20 +72,16 @@ for (const preload of [true, false]) test(`startup ${preload ? 'preloaded' : 'fa
   await fixture(async ({ context, reading, timeouts, reads, bodyStarted, late }) => {
     if (preload) vm.runInNewContext(early, context);
     const read = reading();
-    read.catch(() => {});
     const signal = await bodyStarted;
     const deadline = timeouts.find((item) => item.signal === signal);
     assert.equal(deadline?.ms, 15000, 'the body reader uses the same 15-second deadline as other Gallery reads');
     assert.equal(reads(), 1);
-    const failure = assert.rejects(read, (error) => ['AbortError', 'TimeoutError'].includes(error.name));
     deadline.expire();
-    await failure;
+    assert.equal((await read).marker, 'fresh', 'one failed read is repeated without a reload');
     assert.equal(signal.aborted, true);
     late();
     await new Promise(setImmediate);
-    assert.equal(context.DATA, undefined, 'the unfinished response never becomes the mounted data');
-    assert.equal((await reading()).marker, 'fresh', 'a reload can make a new request after the stalled read');
-    assert.equal(context.DATA.marker, 'fresh');
+    assert.equal(context.DATA.marker, 'fresh', 'the unfinished response never becomes the mounted data');
     assert.equal(reads(), 2);
   });
 });

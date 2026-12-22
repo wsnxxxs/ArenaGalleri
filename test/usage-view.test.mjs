@@ -89,8 +89,8 @@ test('the drawer size phrase wraps between figures, never inside a figure', asyn
   assert.match(row, /<span class="usage-phrase">交付代码 4,472\u00a0行、319k\u00a0token<\/span>/);
   assert.match(row, /<span>1 个文件<\/span>/);
   const { setLocale, translateText } = await import('../site/i18n.js');
-  setLocale('en');
+  await setLocale('en');
   assert.equal(translateText('交付代码 4,472 行、319k token'), 'Delivered code: 4,472 lines, 319k tokens');
   assert.equal(translateText('交付文字 12,345 字'), 'Delivered text: 12,345 characters');
-  setLocale('zh-CN');
+  await setLocale('zh-CN');
 });

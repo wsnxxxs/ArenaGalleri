@@ -7,15 +7,17 @@ const app = readFileSync(new URL('../site/app.js', import.meta.url), 'utf8').rep
 const home = readFileSync(new URL('../site/home.js', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
 
 test('account checks leave mounted catalog pages intact, while identity and waiting pages still refresh', () => {
-  const source = app.slice(app.indexOf('onPlatformChange((reason) => {'), app.indexOf('\n\ntry {', app.indexOf('onPlatformChange((reason) => {')));
+  const source = app.slice(app.indexOf('const readerKey ='), app.indexOf('\n\nconst readData', app.indexOf('const readerKey =')));
   const calls = [];
   let notify;
   const state = { DATA: {}, page: { home: true, onPlatformChange: (reason) => calls.push(reason) },
     platform: { works: [], questions: [] }, catalogState: () => 'ready',
     location: { hash: '#/' }, onPlatformChange: (callback) => { notify = callback; },
-    mergePlatform: () => calls.push('merge'), refreshAccountControls: () => calls.push('account'),
+    mergePlatform: () => { if (!state.sameCatalog()) calls.push('merge'); }, refreshAccountControls: () => calls.push('account'),
+    isStaff: () => false, canDecide: () => false, refreshNotice() {}, holdFocus: () => () => {},
     route: () => calls.push('route') };
   state.mergedCatalog = { ...state.platform, state: 'ready' };
+  state.sameCatalog = () => state.mergedCatalog.works === state.platform.works;
   vm.runInNewContext(source, state);
   for (const reason of ['session', 'session-ready']) {
     calls.length = 0;
@@ -25,7 +27,7 @@ test('account checks leave mounted catalog pages intact, while identity and wait
   for (const reason of ['identity', 'activity', 'refresh', 'reconnect', 'stale']) {
     calls.length = 0;
     notify(reason);
-    assert.deepEqual(calls, ['account', 'merge', reason]);
+    assert.deepEqual(calls, ['account', reason], 'the page hears about it, and an unchanged catalog is not merged again');
   }
   state.platform.works = [];
   calls.length = 0;
@@ -51,10 +53,10 @@ test('home catalog notifications preserve unchanged images and tabs, but refresh
   const box = (name) => ({ set innerHTML(value) { calls.push([name, value]); } });
   const proof = box('proof'), strip = box('strip'), blind = {};
   const oldDeck = { id: 'a' }, nextDeck = { id: 'a', title: 'fresh metadata' };
-  const tabList = Object.assign(box('tabs'), { scrollLeft: 42,
+  const tabList = Object.assign(box('tabs'), { scrollLeft: 42, contains: () => false,
     children: [{ style: { setProperty: () => calls.push(['progress']) } }] });
   const state = { root: { querySelector: (selector) => selector === '.home-proof' ? proof : blind },
-    recentSection: { querySelector: () => strip }, tabList,
+    recentSection: { querySelector: () => strip }, tabList, document: {},
     ctx: { DATA: { tasks: [nextDeck] }, settleImages: () => {} },
     platform: { available: true }, catalogReady: () => true,
     statusMarkup: () => state.proof, tabsMarkup: (selected = 0) => `${state.tabs}:${selected}`,

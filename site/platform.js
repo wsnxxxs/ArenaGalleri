@@ -96,7 +96,12 @@ function invalidateActivity() {
   platform.activityConnecting = false;
   platform.activityError = null;
 }
+// Without any works of the reader's own the list is the public one, so the array pages already merged
+// stays the same and nothing is merged again.
+let plainWorks = null;
 function overlayWorks() {
+  if (!workAccess.length && plainWorks === publicWorks) return;
+  plainWorks = workAccess.length ? null : publicWorks;
   const access = new Map(workAccess.map((w) => [`${w.task}/${w.id}`, w]));
   platform.works = publicWorks.map((w) => {
     const own = access.get(`${w.task}/${w.id}`);

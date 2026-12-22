@@ -85,3 +85,18 @@ test('the same frontend commit gets a new version when runtime configuration cha
     rmSync(second.root, { recursive: true, force: true });
   }
 });
+
+test('English dictionaries are preloaded only by a page that opens in English', () => {
+  const { root, site, dist } = fixture();
+  try {
+    for (const [name, content] of Object.entries({ 'helper.js': "export const load = () => import('./i18n-en.js');", 'i18n-en.js': "import words from './i18n-gallery.js';", 'i18n-gallery.js': 'export default {};' })) {
+      writeFileSync(join(site, name), content); writeFileSync(join(dist, name), content);
+    }
+    const version = cacheBustSite(dist, site);
+    const html = readFileSync(join(dist, 'index.html'), 'utf8');
+    const script = html.match(/<script>(if \(document\.documentElement\.lang === 'en'\)[^<]*(?:<link[^>]*>)+[^<]*)<\/script>/)[1];
+    assert.ok(script.includes(`href="./i18n-en.js?v=${version}"`) && script.includes(`href="./i18n-gallery.js?v=${version}"`));
+    assert.ok(!html.replace(script, '').includes('i18n-gallery.js?v=' + version + '">'), 'no unconditional preload');
+    assert.ok(html.match(/id="gallery-script-csp"[^>]*content="([^"]+)"/)[1].includes(createHash('sha256').update(script).digest('base64')));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

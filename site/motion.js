@@ -49,6 +49,8 @@ const ENTER = [
 // A screen that only holds the place of a page; replacing it is that page's real arrival. The
 // static intro is the opening card shown while the app loads (index.html, motion.css).
 const PLACEHOLDER = '.static-intro, .catalog-status, .home-pending, .empty-page > .muted:only-child';
+// The opening card shows itself only when loading lingers; until then there is nothing to fade from.
+const introSeen = (intro) => intro.firstElementChild && Number(getComputedStyle(intro.firstElementChild).opacity) > 0.05;
 const seen = new WeakSet();
 let sidebarTitle = null;
 const inView = (el) => {
@@ -96,7 +98,7 @@ export function scene(root, { navigation = false, from = '' } = {}) {
   const placeholder = root.querySelector(PLACEHOLDER);
   const fresh = moving && (navigation || Boolean(placeholder));
   const kind = !moving ? null : from ? 'navigate' : !placeholder ? null
-    : from === '' ? placeholder.matches('.static-intro') && !document.documentElement.dataset.entry ? 'open' : null
+    : from === '' ? placeholder.matches('.static-intro') && !document.documentElement.dataset.entry && introSeen(placeholder) ? 'open' : null
       : from === null ? 'swap' : null;
   // What a loading screen and its page both show stays still; only what is new rises in.
   const kept = new Set(kind === 'swap' ? [...root.querySelectorAll(ENTER)].map(spot) : []);
@@ -105,12 +107,11 @@ export function scene(root, { navigation = false, from = '' } = {}) {
   let live = false, pending = [], heroOut = false, heroBack = null, first = true;
   const name = (el) => { el.style.viewTransitionName = 'work-hero'; named.add(el); };
   const start = () => {
-    const batch = pending;
+    const batch = pending.filter((el) => el.isConnected).map((el) => [el, inView(el)]);
     pending = [];
     let i = 0;
-    for (const el of batch) {
-      if (!el.isConnected) continue;
-      if (inView(el)) reveal(el, Math.min(i++, 9));
+    for (const [el, visible] of batch) {
+      if (visible) reveal(el, Math.min(i++, 9));
       else later.observe(el);
     }
   };
@@ -148,13 +149,14 @@ export function scene(root, { navigation = false, from = '' } = {}) {
       const found = [...root.querySelectorAll(ENTER)];
       // The sidebar cascades only when it changed; within a section it stays put.
       if (sideMoved) found.unshift(...side.children);
-      for (const el of found) {
-        if (seen.has(el) || !el.getClientRects().length) continue;
+      // Measure them all before marking any: a mark between two reads would lay the page out again.
+      const entering = found.filter((el) => {
+        if (seen.has(el) || !el.getClientRects().length) return false;
         seen.add(el);
-        if (kept.size && kept.has(spot(el))) continue;
-        el.dataset.reveal = 'wait';
-        pending.push(el);
-      }
+        return !kept.size || !kept.has(spot(el));
+      });
+      for (const el of entering) el.dataset.reveal = 'wait';
+      pending.push(...entering);
       if (live) start();
     },
     play() { live = true; start(); },
@@ -175,12 +177,10 @@ export function settleIn(el, { rise = 10 } = {}) {
 }
 export function cascade(scope, selector = '.result, .family-head') {
   if (!scope || still()) return;
-  let i = 0;
-  for (const el of scope.querySelectorAll(selector)) {
-    if (!el.getClientRects().length || !inView(el)) continue;
+  [...scope.querySelectorAll(selector)].filter((el) => el.getClientRects().length && inView(el)).forEach((el, i) => {
     el.animate([{ opacity: 0, transform: 'translateY(12px)' }, { opacity: 1, transform: 'none' }],
-      { duration: 520, delay: Math.min(i++, 10) * 28, easing: EASE, fill: 'backwards' });
-  }
+      { duration: 520, delay: Math.min(i, 10) * 28, easing: EASE, fill: 'backwards' });
+  });
 }
 
 // ---- list reflow ------------------------------------------------------------------------
@@ -195,10 +195,9 @@ export function flip(scope, change, selector = '.task-card, .result') {
   for (const el of before.keys()) for (const animation of el.getAnimations()) if (animation.id === 'flip') animation.cancel();
   const result = change();
   let entering = 0;
-  for (const el of scope.querySelectorAll(selector)) {
-    if (!el.getClientRects().length) continue;
-    const now = el.getBoundingClientRect();
-    if (now.bottom < 0 || now.top > innerHeight) continue;
+  const after = [...scope.querySelectorAll(selector)].filter((el) => el.getClientRects().length).map((el) => [el, el.getBoundingClientRect()])
+    .filter(([, now]) => now.bottom >= 0 && now.top <= innerHeight);
+  for (const [el, now] of after) {
     const was = before.get(el);
     const dx = was ? was.left - now.left : 0, dy = was ? was.top - now.top : 0;
     let animation = null;

@@ -37,7 +37,8 @@ test('email send respects JSON retry time, blocks repeated clicks and catches up
     assert.equal(send.disabled, true);
     assert.match(error.textContent, /11 分 23 秒/);
     // Simulate the language observer translating a visible cooldown error.
-    const { translateText } = await import('../site/i18n.js');
+    const { setLocale, translateText } = await import('../site/i18n.js');
+    await setLocale('en');
     error.textContent = translateText(error.textContent);
     assert.match(error.textContent, /11 minutes 23 seconds/);
     now += 600000;
