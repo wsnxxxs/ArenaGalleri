@@ -297,8 +297,8 @@ function editWork(ctx, w) {
     e.preventDefault();
     const error = $('.form-error:not(.field-error)', form);
     error.textContent = '';
-    const { body, error: problem } = readWorkFields(form, task);
-    if (!body) return void (error.textContent = problem);
+    const { body } = readWorkFields(form, task);
+    if (!body) return;
     const button = $('[type="submit"]', form);
     if (button.disabled || owner !== accountKey()) return;
     const ready = working(button);

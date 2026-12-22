@@ -95,7 +95,7 @@ export const vendorLine = (m) => (!m.unlisted ? `<span data-i18n-ignore>${esc(m.
     : '<span class="unlisted" title="注册表尚未收录这个模型，也无法从名称判断厂商">未收录模型</span>');
 
 // ---- theme ------------------------------------------------------------------------------
-const THEME_COLOR = { light: '#f5f4f0', dark: '#121211' };
+const THEME_COLOR = { light: '#ffffff', dark: '#111110' };
 const currentTheme = () => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
 export function syncThemeUi() {
   const dark = currentTheme() === 'dark';

@@ -31,8 +31,9 @@ function readValue(key, text) {
   return n === null ? parseDuration(text) : n === undefined ? n : Math.round(n * 60 * 1000) / 1000;
 }
 
-// fold: closed to one line, for the upload form, where it is optional and rarely used.
-export function usageEntryHtml({ fold = false } = {}) {
+// fold: closed to one line, for the upload form, where it is optional and rarely used. titled: false in a
+// sheet that is already called 「用量」.
+export function usageEntryHtml({ fold = false, titled = true } = {}) {
   const body = `<p class="field-hint">粘贴工具结束时显示的用量统计，或 API 返回的 usage，数字会自动填进下面。原文不保存；数字随表单一起保存，不进审核队列。</p>
     <textarea class="input usage-paste" rows="3" data-usage-paste autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="粘贴用量统计" placeholder="Total cost: … / Token usage: … / {&quot;usage&quot;: …}"></textarea>
     <p class="usage-recognize"><button class="btn sm" type="button" data-usage-recognize disabled>识别</button><span class="fine" role="status" data-usage-status></span></p>
@@ -50,7 +51,7 @@ export function usageEntryHtml({ fold = false } = {}) {
     <p class="fine" data-usage-meta>录入人与时间记进这件作品的管理记录，读者看不到。</p>`;
   const title = '<h3 class="mini-heading">用量<span class="badge">仅管理员</span></h3>';
   return fold ? `<details class="usage-entry" data-usage-entry><summary>${icon('next')}${title}<small>选填 · token、请求次数与耗时</small></summary><div>${body}</div></details>`
-    : `<section class="usage-entry" data-usage-entry>${title}${body}</section>`;
+    : `<section class="usage-entry" data-usage-entry>${titled ? title : ''}${body}</section>`;
 }
 
 // What the fields say (texts: field → text). A field still showing the text a loaded or recognised value
@@ -298,7 +299,7 @@ export function openUsageSheet(work, { modelName } = {}) {
     className: 'usage-sheet',
     accountBound: true,
     confirmClose: () => (edited() ? '填写的用量还没有保存，关闭后会丢失。' : ''),
-    body: `<form novalidate data-usage-form>${usageEntryHtml()}
+    body: `<form novalidate data-usage-form>${usageEntryHtml({ titled: false })}
       <div class="sheet-actions"><button class="btn" type="button" data-sheet-close>取消</button><button class="btn primary" type="submit" disabled>保存</button></div></form>`,
   });
   const form = $('[data-usage-form]', sheet.el);

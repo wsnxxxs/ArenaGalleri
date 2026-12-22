@@ -53,9 +53,10 @@ function createEditor(form, task, w) {
   let saved = readWorkFields(form, task, { requireComplete: false }).body ?? {};
   form.addEventListener('change', (event) => onWorkFieldChange(form, event.target));
   return {
+    // null when a field is wrong; readWorkFields has then listed the problems in the form.
     collect(requireComplete = false) {
-      const { body, error } = readWorkFields(form, task, { requireComplete });
-      if (!body) throw new Error(error);
+      const { body } = readWorkFields(form, task, { requireComplete });
+      if (!body) return null;
       const meta = Object.fromEntries(Object.entries(body).filter(([key, value]) => value !== saved[key]));
       // Model and Harness alternatives are one choice; send their full new identity.
       for (const keys of [['modelId', 'modelName', 'vendor'], ['harnessId', 'harnessOther']]) {
@@ -244,8 +245,8 @@ export function openWorkManagement(ctx, w, { questions = [], audit = [], onChang
     event.preventDefault();
     if (busy || owner !== accountVersion()) return;
     error.textContent = '';
-    let meta;
-    try { meta = editor.collect(); } catch (err) { error.textContent = err.message; return; }
+    const meta = editor.collect();
+    if (!meta) return;
     // An unreadable number stops the save before anything is sent; a record that could not be loaded
     // is never overwritten.
     const measured = usageReady ? usage.read() : { changed: false };
@@ -294,8 +295,8 @@ export function openWorkManagement(ctx, w, { questions = [], audit = [], onChang
     const reason = form.elements.reason?.value.trim() ?? '';
     if (act === 'rejected' && !reason) return needReason('请写明拒绝理由');
     if (act === 'questioned' && !reason) return needReason('标记存疑时请写明原因，作者和访客都会看到');
-    let meta;
-    try { meta = editor.collect(act === 'verified'); } catch (err) { error.textContent = err.message; return; }
+    const meta = editor.collect(act === 'verified');
+    if (!meta) return;
     const measured = usageReady ? usage.read() : { changed: false };
     if (measured.error) { error.textContent = measured.error; return; }
     if (movable && form.elements.task.value !== w.task) meta.task = form.elements.task.value;
