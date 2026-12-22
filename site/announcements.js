@@ -1,5 +1,5 @@
 import { locale } from './i18n.js';
-import { accountVersion, api, isSenior, onPlatformChange, toast } from './platform.js';
+import { accountVersion, api, confirmDialog, isSenior, onPlatformChange, toast } from './platform.js';
 import { backdropClick, esc, icon, store } from './ui.js';
 import { renderAnnouncementMarkdown } from './announcement-markdown.js';
 
@@ -13,10 +13,12 @@ const dateOf = entry => {
 const fullDate = entry => new Date(entry.publishedAt).toLocaleDateString(locale() === 'en' ? 'en-US' : 'zh-CN',
   { year: 'numeric', month: 'long', day: 'numeric' });
 
-let entries = [], started = false, pending = null, modal = null, timer = null;
+let entries = [], started = false, pending = null, modal = null, timer = null, arrival = null;
 let readController = null, readVersion = 0, readError = '', modalOwner = null;
 const POLL_MS = 60000;
-let selectedId = 0, editing = false, dismissedThrough = 0, shownAdmin = false;
+let selectedId = 0, editing = false, shownAdmin = false;
+// A first visit that lands inside the site came for that page: the home entry shows the news instead.
+let quiet = !store.get(READ_KEY) && !/^#?\/?$/.test(location.hash), passedOver = 0;
 const latest = () => entries[0] ?? null;
 export const latestAnnouncement = () => latest();
 export const announcementShortDate = dateOf;
@@ -29,7 +31,7 @@ function render() {
   const current = entries.find(entry => entry.id === selectedId) ?? latest();
   const add = shownAdmin && !editing ? `<button class="announcement-icon" type="button" data-ann-add aria-label="${tr('发布公告', 'Publish an announcement')}" title="${tr('发布公告', 'Publish an announcement')}">${icon('plus')}</button>` : '';
   modal.innerHTML = `<div class="announcement-shell">
-    <header class="announcement-head"><div><p class="announcement-eyebrow">${tr('站点消息', 'Site notices')}</p><h2 id="announcement-dialog-title">${editing ? tr('发布公告', 'Publish an announcement') : tr('公告', 'Announcements')}</h2></div>
+    <header class="announcement-head"><h2 id="announcement-dialog-title" tabindex="-1" autofocus>${editing ? tr('发布公告', 'Publish an announcement') : tr('公告', 'Announcements')}</h2>
       <div class="announcement-head-actions">${add}<button class="announcement-icon" type="button" data-ann-close aria-label="${tr('关闭', 'Close')}" title="${tr('关闭', 'Close')}">${icon('close')}</button></div></header>
     ${readError && !editing ? `<div class="announcement-error" role="status"><span>${tr('公告加载失败：', 'Could not load announcements: ')}${esc(readError)}</span> <button type="button" class="link" data-ann-retry>${tr('重试', 'Retry')}</button></div>` : ''}
     ${editing ? `<form class="announcement-compose" data-ann-form>
@@ -37,23 +39,23 @@ function render() {
         <label>${tr('Markdown 正文', 'Markdown body')}<textarea name="body" maxlength="20000" required placeholder="# ${tr('公告标题', 'Announcement heading')}\n\n${tr('在这里编写公告…', 'Write the announcement here…')}"></textarea></label></div>
       <div class="announcement-compose-preview"><span>${tr('预览', 'Preview')}</span><div class="announcement-markdown" data-ann-preview data-i18n-ignore></div></div>
       <p class="announcement-error" role="alert" data-ann-error hidden></p>
-      <div class="announcement-compose-actions"><button type="button" class="btn" data-ann-cancel>${tr('取消', 'Cancel')}</button><button type="submit" class="btn primary announcement-publish">${tr('发布公告', 'Publish announcement')}</button></div>
+      <div class="announcement-compose-actions"><button type="button" class="btn" data-ann-cancel>${tr('取消', 'Cancel')}</button><button type="submit" class="btn primary">${tr('发布公告', 'Publish announcement')}</button></div>
     </form>` : entries.length ? `<div class="announcement-layout">
       <nav class="announcement-history" aria-label="${tr('历史公告', 'Announcement history')}"><h3>${tr('历史公告', 'History')} <small>${entries.length}</small></h3>
         ${entries.map(entry => `<button type="button" data-ann-select="${esc(entry.id)}"${entry.id === current.id ? ' aria-current="true"' : ''}><time datetime="${esc(entry.publishedAt)}">${dateOf(entry)}</time><span data-i18n-ignore>${esc(entry.title)}</span></button>`).join('')}</nav>
       <article class="announcement-article" aria-labelledby="announcement-entry-title"><time datetime="${esc(current.publishedAt)}">${esc(fullDate(current))}</time><h3 id="announcement-entry-title" data-i18n-ignore>${esc(current.title)}</h3>
         <div class="announcement-markdown" data-i18n-ignore>${renderAnnouncementMarkdown(current.body)}</div></article></div>
-      <footer class="announcement-footer"><button type="button" class="btn" data-ann-later>${tr('暂时关闭', 'Close for now')}</button><button type="button" class="btn primary" data-ann-read>${tr('已读并关闭', 'Mark read and close')}</button></footer>`
+      <footer class="announcement-footer"><button type="button" class="btn primary" data-ann-close>${tr('知道了', 'Got it')}</button></footer>`
       : `<div class="announcement-empty">${tr('目前还没有公告。', 'There are no announcements yet.')}</div>`}
   </div>`;
   if (editing) modal.querySelector('[name="title"]')?.focus();
 }
 
-function close(read = false) {
-  const newest = latest()?.id ?? 0;
-  if (read && newest) store.set(READ_KEY, String(Math.max(readThrough(), newest)));
-  dismissedThrough = Math.max(dismissedThrough, newest);
-  modal?.close();
+// Leaving the editor asks first when something was typed.
+async function leaveEditor() {
+  const { title, body } = modal.querySelector('[data-ann-form]').elements;
+  return !(title.value.trim() || body.value.trim())
+    || confirmDialog({ title: '放弃未保存的修改？', message: tr('这则公告还没有发布。', 'This announcement has not been published.'), confirm: '放弃修改', danger: true });
 }
 
 export function openAnnouncements(id = latest()?.id) {
@@ -66,19 +68,21 @@ export function openAnnouncements(id = latest()?.id) {
   modal.className = 'announcement-dialog';
   modal.setAttribute('aria-labelledby', 'announcement-dialog-title');
   document.body.append(modal);
+  // However it is closed, everything listed counts as read.
   modal.addEventListener('close', () => {
-    dismissedThrough = Math.max(dismissedThrough, latest()?.id ?? 0);
+    if (latest()) store.set(READ_KEY, String(Math.max(readThrough(), latest().id)));
     dialog.remove();
     if (modal === dialog) { modal = null; editing = false; }
   });
+  const close = async () => { if (!editing || await leaveEditor()) dialog.close(); };
+  modal.addEventListener('cancel', event => { if (editing) { event.preventDefault(); void close(); } });
   const fromBackdrop = backdropClick(modal);
-  modal.addEventListener('click', event => {
+  modal.addEventListener('click', async event => {
     const button = event.target.closest('button');
-    if (fromBackdrop(event) || button?.hasAttribute('data-ann-close') || button?.hasAttribute('data-ann-later')) close();
-    else if (button?.hasAttribute('data-ann-read')) close(true);
+    if (fromBackdrop(event) || button?.hasAttribute('data-ann-close')) void close();
     else if (button?.hasAttribute('data-ann-add') && isSenior()) { editing = true; render(); }
-    else if (button?.hasAttribute('data-ann-cancel')) { editing = false; render(); }
-    else if (button?.hasAttribute('data-ann-select')) { selectedId = Number(button.dataset.annSelect); render(); }
+    else if (button?.hasAttribute('data-ann-cancel')) { if (await leaveEditor() && modal === dialog) { editing = false; render(); } }
+    else if (button?.hasAttribute('data-ann-select')) { selectedId = Number(button.dataset.annSelect); render(); modal.querySelector('[aria-current]').focus(); }
     else if (button?.hasAttribute('data-ann-retry')) void refresh();
   });
   modal.addEventListener('input', event => {
@@ -118,10 +122,21 @@ export function openAnnouncements(id = latest()?.id) {
   if (!entries.length) void refresh();
 }
 
+// News waits while someone is judging, taking the exam, viewing a work, filling in a form or in another dialog.
+const occupied = () => /^#\/(new|submit|exam)\b/.test(location.hash)
+  || Boolean(document.querySelector('body:is(.is-viewer, .lb-open, .has-prompt-modal), dialog[open], .auth-overlay'));
 function maybeOpen() {
   const entry = latest();
-  if (document.hidden || !entry || modal || entry.id <= Math.max(readThrough(), dismissedThrough)) return;
-  openAnnouncements(entry.id);
+  if (document.hidden || !entry || modal) return;
+  if (quiet) { quiet = false; passedOver = entry.id; }
+  if (entry.id <= Math.max(readThrough(), passedOver)) return;
+  if (document.querySelector('.catalog-status[aria-busy="true"]')) openSoon();
+  else if (!occupied()) openAnnouncements(entry.id);
+}
+// A page gets a moment to draw, so the news never covers one that is about to be occupied.
+function openSoon() {
+  clearTimeout(arrival);
+  arrival = setTimeout(maybeOpen, 800);
 }
 
 // Poll once a minute while the page is visible; a hidden page stops polling and
@@ -180,7 +195,7 @@ export async function startAnnouncements() {
     if (modal && (shownAdmin !== isSenior() || modalOwner !== accountVersion())) { modalOwner = accountVersion(); editing = false; render(); }
   });
   window.addEventListener('localechange', () => { if (modal && !editing) render(); });
-  window.addEventListener('storage', event => { if (event.key === READ_KEY) dismissedThrough = Math.max(dismissedThrough, readThrough()); });
+  window.addEventListener('hashchange', openSoon);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) cancelRead();
     else void refresh();
