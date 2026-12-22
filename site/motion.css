@@ -34,6 +34,9 @@
 /* The theme spreads from the switch as a circle (ui.js); the whole page changes as one layer. */
 :root.is-theming::view-transition-old(root), :root.is-theming::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
 :root.is-theming #app > .topbar, :root.is-theming .app-sidebar { view-transition-name: none; }
+/* The team page flies its card from one address to the next, so its old picture must not fade over it. */
+:root:has(.team-stage:is([data-mode="entering"], [data-mode="leaving"]))::view-transition-old(root),
+:root:has(.team-stage:is([data-mode="entering"], [data-mode="leaving"]))::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
 
 /* A hairline under the top edge while a navigation is still busy (motion.js). */
 .route-progress {

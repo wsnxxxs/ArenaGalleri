@@ -3058,6 +3058,10 @@ async function show(version, visit, scrollBack) {
     refreshAccountControls();
     page.onPlatformChange();
   } else if (works.length && page?.task === t && page.update) page.update(works);
+  else if (taskId === 'team' && page?.showMember) {
+    refreshAccountControls();
+    page.showMember(a ?? null);
+  }
   else {
     // Session/activity arrivals redraw the same task. Its public score read belongs
     // to that task, while leaving it (including a withdrawal) still cancels the read.
