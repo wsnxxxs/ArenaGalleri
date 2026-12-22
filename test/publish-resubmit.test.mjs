@@ -13,13 +13,15 @@ function environment({ resubmit = true, aborts = false, selectedSubcategory = qu
   const reads = [], timers = new Map(), notices = [], refreshes = [], categorySelections = [];
   const fields = new Map();
   const field = name => { if (!fields.has(name)) fields.set(name, { value: '', innerHTML: '', textContent: '', hidden: false, focus() {} }); return fields.get(name); };
-  const form = { querySelector: field, querySelectorAll: () => [] };
+  const form = { elements: {}, querySelector: field, querySelectorAll: () => [] };
   const root = { get innerHTML() { return html; }, set innerHTML(value) {
     html = value; const title = value.match(/name="title"[^>]*value="([^"]*)"/); if (title) field('[name="title"]').value = title[1];
   }, querySelector: selector => selector === '.publish-form' ? html.includes('class="publish-form"') ? form : null : field(selector) };
   const state = { AbortController, URLSearchParams, history: { state: {} },
     setTimeout(fn, ms) { const id = ++timerId; timers.set(id, { fn, ms }); return id; }, clearTimeout: id => timers.delete(id),
     accountVersion: () => version, platform: { user: { id: 'one' } }, can: () => true,
+    draftStore: () => ({ load: () => null, save() {}, flush() {}, clear() {}, follow: () => 'same', destroy() {} }), DRAFT_NOTE: '', showDraftNote() {}, signInAgain() {},
+    LIMIT_COUNT: '', overLimit: () => false, syncCount() {}, showProblems: (form, problems) => problems[0]?.message ?? '', nextFieldOnEnter() {}, needsEmail: () => false,
     addEventListener() {}, removeEventListener() {}, setPageTitle() {}, scrollTo() {}, referencesEnabled: () => false,
     $: (selector, node) => node.querySelector(selector), $$: (selector, node) => node.querySelectorAll(selector),
     esc: String, formatDate: String, pad: String, icon: () => '', moderationBadge: () => '', reviewVerdict: () => '',

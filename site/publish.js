@@ -4,18 +4,22 @@
 // The result steps sit on their own history entry: going back edits the question and keeps the
 // attached result, which is checked again when the prompt or the format changed.
 // #/new/<id> reopens the author's rejected question in the same form to resubmit it.
-import { $, $$, esc, formatDate, icon, pad } from './ui.js';
+// What is typed is kept in this tab (drafts.js) until the question is submitted or cleared.
+import { $, $$, esc, formatDate, icon, pad, reducedMotion } from './ui.js';
 import { setPageTitle } from './i18n.js';
-import { accountVersion, api, can, confirmDialog, moderationBadge, openDialog, platform, refreshPlatform, requireUser, reviewVerdict, toast } from './platform.js';
+import { accountVersion, api, can, confirmDialog, moderationBadge, needsEmail, openDialog, platform, refreshPlatform, requireUser, reviewVerdict, toast } from './platform.js';
 import { resolveApiMedia } from './platform-api.js';
 import { levelGate } from './level-gate.js';
 import { contentStage, moderated, stageTrack, uploadFlow } from './submit.js';
 import { TEMPLATE_LABELS, categoryLabel, categoryOf, subcategoriesOf, subcategoryOf } from './categories.js';
 import { categoryField, domainField, subcategoryFieldHtml, syncDomains } from './question-fields.js';
-import { referenceEditor, referenceSheet, referencesEnabled } from './references.js';
+import { linkReferences, referenceEditor, referenceSheet, referencesEnabled } from './references.js';
 import { replaceReferenceNote } from './reference-files.js';
-// Drafts staged for a question that does not exist yet.
+import { LIMIT_COUNT, nextFieldOnEnter, overLimit, showProblems, syncCount } from './work-fields.js';
+import { DRAFT_NOTE, draftStore, showDraftNote, signInAgain } from './drafts.js';
+// Uploads staged for a question that does not exist yet.
 const NEW_QUESTION = '__new__';
+const TEXTS = ['title', 'summary', 'prompt'];
 const blank = () => ({ title: '', summary: '', category: '', subcategory: '', domains: [], prompt: '', templates: [] });
 // The prompt box says what a category's prompt has to spell out.
 const PROMPT_PLACEHOLDERS = {
@@ -24,6 +28,7 @@ const PROMPT_PLACEHOLDERS = {
   游戏: '粘贴完整提示词，写明玩法、操作方式和胜负条件，并要求交出单个打开即可游玩的 HTML 文件。',
 };
 const promptPlaceholder = ({ category, subcategory }) => PROMPT_PLACEHOLDERS[category === '静态网页' ? subcategory : category] ?? '粘贴所有参与模型需要使用的同一份完整提示词。';
+const PREVIEW_REFS = 'question-preview';
 // kept: the result held while the question is edited; its steps lead back to it.
 const sideSteps = (current, kept = null) => `<ol class="side-steps">${['题目信息', '选择文件', '试加载', '结果信息'].map((label, i) => {
   const text = `<span>0${i + 1}</span>${label}`;
@@ -42,12 +47,41 @@ export function mount(root, ctx) {
   // A member below Lv1 reads the way to the qualification test where the form would be.
   let stopGate = null;
   const gated = () => !original && Boolean(platform.user) && !can('canSubmitQuestion');
+  // restored: the form came back from its draft, which it says once at the top.
+  let restored = false;
+  const draft = draftStore(resubmitId ? `resubmit:${resubmitId}` : 'question', { read: snapshot,
+    busy: () => Boolean(refs?.uploading()), onState: (kept) => showDraftNote(root, kept) });
+  function readForm(form = $('.publish-form', root)) {
+    const data = new FormData(form), text = (name) => String(data.get(name) ?? '');
+    return { title: text('title'), summary: text('summary'), category: text('category'), subcategory: text('subcategory').trim(),
+      domains: data.getAll('domains'), prompt: text('prompt'), templates: data.getAll('templates') };
+  }
+  function snapshot() {
+    if (showing === 'done') return null;
+    const { references, referenceCredit, ...typed } = showing === 'form' ? readForm() : question;
+    const images = refs?.snapshot();
+    const untouched = original
+      ? [...TEXTS, 'category'].every((key) => typed[key].trim() === (original[key] ?? '').trim()) && typed.subcategory === subcategoryOf(original)
+        && typed.domains.join() === (original.domains ?? []).join() && !refs?.changed()
+      : ![...TEXTS, 'category'].some((key) => typed[key].trim()) && !typed.domains.length && !images?.items.length;
+    return untouched ? null : { ...typed, images, round: original?.moderation?.round ?? null };
+  }
+  // Fills the form from the account's draft in this tab. A draft of an earlier round of review is out of date.
+  function restoreDraft() {
+    const saved = draft.load();
+    restored = Boolean(saved) && saved.round === (original?.moderation?.round ?? null);
+    const { images = null, round, ...typed } = restored ? saved : {};
+    if (restored) question = { ...blank(), ...typed };
+    else if (!original) question = blank();
+    refs?.destroy();
+    refs = newEditor(images);
+  }
   function showGate() {
     showing = 'gate';
     stopGate?.();
     root.innerHTML = `${ctx.pageStart({ title: '发起题目', section: 'new', heading: '让每份答案，从同一题开始',
       description: '写清要测试的能力，提供完整提示词；也可以附上一份模型结果展示它的效果。' })}
-      <section class="block wrap publish-layout"><div data-gate></div></section>${ctx.pageEnd()}`;
+      <section class="block wrap publish-layout"><div>${draft.load() ? `<div class="notice draft-restored">${icon('check')}<p>你写的题目已保存在这个标签页，通过考试后回到这里会自动恢复。</p></div>` : ''}<div data-gate></div></div></section>${ctx.pageEnd()}`;
     setPageTitle(['发起题目', ctx.DATA.title]);
     stopGate = levelGate($('[data-gate]', root), 'question');
   }
@@ -58,7 +92,9 @@ export function mount(root, ctx) {
     const area = promptArea();
     if (!area) return;
     const replaced = section ? replaceReferenceNote(area.value, text) : null;
-    if (replaced !== null) { area.value = replaced; area.focus(); return; }
+    // The form follows an insertion as it follows typing.
+    const typed = () => area.dispatchEvent(new Event('input', { bubbles: true }));
+    if (replaced !== null) { area.value = replaced; area.focus(); typed(); return; }
     const start = area.selectionStart ?? area.value.length, end = area.selectionEnd ?? start;
     const before = area.value.slice(0, start), after = area.value.slice(end);
     // The section stands as its own paragraph wherever the cursor is.
@@ -67,19 +103,21 @@ export function mount(root, ctx) {
     area.value = before + block + after;
     area.focus();
     area.setSelectionRange(before.length + block.length, before.length + block.length);
+    typed();
   }
-  const newEditor = () => (referencesEnabled() ? referenceEditor({ prompt: () => promptArea()?.value ?? question.prompt, insert: insertNote }) : null);
-  let refs = newEditor();
+  const newEditor = (images = null) => (referencesEnabled() ? referenceEditor({ refs: original?.references ?? [], credit: original?.referenceCredit ?? '', draft: images,
+    prompt: () => promptArea()?.value ?? question.prompt, insert: insertNote, onChange: () => draft.save() }) : null);
+  let refs = null;
 
   // Formats follow the category: a text question takes text, PDF subcategory takes a single PDF, web and 3D take one HTML file.
   function formatField() {
     const category = categoryOf(question.category);
-    if (!category) return '<span class="field-label">允许的提交格式 *</span><p class="fine">选择题目类型后显示可用格式。</p>';
+    if (!category) return '<span class="field-label">允许的提交格式<i>*</i></span><p class="fine">选择题目类型后显示可用格式。</p>';
     const isPdf = question.category === '静态网页' && question.subcategory === 'PDF';
     const templates = isPdf ? ['pdf'] : category.templates;
     const [only] = templates;
     if (templates.length === 1) return `<span class="field-label">提交格式</span><input type="hidden" name="templates" value="${only}"><p class="format-fixed">${esc(TEMPLATE_LABELS[only])}</p><p class="fine">${only === 'text' ? '直接粘贴原文，或上传 .txt / .md 文件，站内按统一版式展示；Markdown 支持表格与 LaTeX 公式。' : only === 'audio' ? '必须只上传一个 .mp3 音频文件（不接受压缩包或其他音频格式）；双盲测试将使用统一播放器展示播放键、进度条与全程频谱。' : only === 'pdf' ? '必须只上传一个 .pdf 文件，不接受 .html 或其他格式。' : question.category === '游戏' ? '上传单个 .html 文件，脚本、图片与音效写进页面，打开即可游玩。' : '上传单个 .html 文件，资源需写进页面。'}</p>`;
-    return `<span class="field-label">允许的提交格式 *</span><div class="format-options">
+    return `<span class="field-label">允许的提交格式<i>*</i></span><div class="format-options">
       ${templates.map((value) => `<label><input type="checkbox" name="templates" value="${value}"${question.templates.includes(value) ? ' checked' : ''}>${TEMPLATE_LABELS[value]}</label>`).join('')}
     </div>`;
   }
@@ -97,6 +135,9 @@ export function mount(root, ctx) {
     root.oninput = root.onchange = root.onsubmit = null;
     root.onclick = event => { if (event.target.closest('[data-resubmit-retry]')) void loadResubmit(); };
   }
+  // The rejected question as its author last sent it.
+  const submitted = () => ({ title: original.title, summary: original.summary ?? '', category: original.category ?? '', subcategory: subcategoryOf(original),
+    domains: original.domains ?? [], prompt: original.prompt ?? '', templates: original.category === '静态网页' && subcategoryOf(original) === 'PDF' ? ['pdf'] : (original.templates ?? []) });
   function loadResubmit() {
     const owner = accountVersion();
     if (loadedOwner !== null && loadedOwner !== owner) {
@@ -135,10 +176,8 @@ export function mount(root, ctx) {
       loadedOwner = owner;
       samples = data.works ?? [];
       removeSamples = false;
-      question = { title: found.title, summary: found.summary ?? '', category: found.category ?? '', subcategory: subcategoryOf(found),
-        domains: found.domains ?? [], prompt: found.prompt ?? '', templates: found.category === '静态网页' && subcategoryOf(found) === 'PDF' ? ['pdf'] : (found.templates ?? []) };
-      refs?.destroy();
-      refs = referencesEnabled() ? referenceEditor({ refs: found.references ?? [], credit: found.referenceCredit ?? '', prompt: () => promptArea()?.value ?? question.prompt, insert: insertNote }) : null;
+      question = submitted();
+      restoreDraft();
       showForm();
     } catch (err) {
       if (!current() || err.name === 'AbortError' && !timedOut) return;
@@ -160,29 +199,48 @@ export function mount(root, ctx) {
       <div><button class="btn sm" type="button" data-act="toggle-samples">${removeSamples ? '保留示例结果' : '移除示例结果'}</button></div></div>`;
   }
   const changedMark = (name) => (original ? `<span class="badge" data-changed="${name}" hidden>已修改</span>` : '');
+  // What a visitor needs before a question can be sent, said before they write it.
+  function authNotice() {
+    if (!platform.user) return `${icon('user')}<p><b>发起题目需要 Lv1 认证成员</b><span>登录后通过资格考试即可。可以先写，内容会保留。</span></p><button class="btn sm" type="button" data-auth="login">登录 / 注册</button>`;
+    if (needsEmail()) return `${icon('mail')}<p>账号需要先绑定邮箱，才能发起题目。</p><button class="btn sm" type="button" data-bind-email>绑定邮箱</button>`;
+    return '';
+  }
+  function syncAuth() {
+    const notice = $('[data-publish-auth]', root);
+    if (!notice) return;
+    notice.innerHTML = authNotice();
+    notice.hidden = !notice.innerHTML;
+  }
+  const label = (name, text) => `<span class="field-label">${text}<i>*</i>${changedMark(name)}${LIMIT_COUNT}</span>`;
 
   function showForm() {
     if (gated()) return showGate();
     showing = 'form';
-    root.innerHTML = `${ctx.pageStart(original ? resubmitPage() : { title: '发起题目', section: 'new', heading: '让每份答案，从同一题开始',
-      description: '写清要测试的能力，提供完整提示词；也可以附上一份模型结果展示它的效果。', meta: sideSteps(0) })}
+    const note = original ? resubmitPage() : { title: '发起题目', section: 'new', heading: '让每份答案，从同一题开始',
+      description: '写清要测试的能力，提供完整提示词；也可以附上一份模型结果展示它的效果。', meta: sideSteps(0) };
+    root.innerHTML = `${ctx.pageStart({ ...note, meta: `${note.meta}${DRAFT_NOTE}` })}
       <section class="block wrap publish-layout">
         <form class="publish-form" novalidate>
+          ${restored ? `<div class="notice draft-restored" data-draft-restored>${icon('clock')}<p>已恢复你上次没写完的内容。</p><button class="btn sm" type="button" data-act="forget-draft">清空重写</button></div>` : ''}
           <div data-sample-kept></div>
           ${original ? `${reviewVerdict(original.moderation)}<p class="fine">下面是你上次提交的内容，改过的项会标出「已修改」。</p>`
-            : `<div class="notice publish-auth" data-publish-auth${platform.user ? ' hidden' : ''}>${icon('user')}<p>登录后查看发起资格，已填写的内容会保留。</p><button class="btn sm" type="button" data-auth="login">登录 / 注册</button></div>
-          <div data-form-gate></div>`}
-          <label class="field"><span class="field-label">题目标题 *${changedMark('title')}</span><input class="input" name="title" required maxlength="70" placeholder="例如：体素中国古典建筑群" value="${esc(question.title)}"></label>
-          <label class="field"><span class="field-label">测试简述 *${changedMark('summary')}</span><textarea class="input" name="summary" required maxlength="400" rows="3" placeholder="需要完成什么？能测出模型的哪些能力？">${esc(question.summary)}</textarea></label>
+            : '<div class="notice publish-auth has-lead" data-publish-auth hidden></div><div data-form-gate></div>'}
+          <label class="field">${label('title', '题目标题')}<input class="input" name="title" required data-limit="70" autocomplete="off" enterkeyhint="next" placeholder="例如：体素中国古典建筑群" value="${esc(question.title)}"></label>
+          <label class="field">${label('summary', '测试简述')}<textarea class="input" name="summary" required data-limit="400" rows="3" placeholder="需要完成什么？能测出模型的哪些能力？">${esc(question.summary)}</textarea></label>
           ${categoryField(question.category, question.subcategory)}
           ${domainField(platform, question.domains)}
-          <label class="field"><span class="field-label">完整提示词 *${changedMark('prompt')}</span><textarea class="input" name="prompt" required maxlength="20000" rows="12" placeholder="${promptPlaceholder(question)}">${esc(question.prompt)}</textarea><p class="fine music-prompt-guide" data-music-prompt-guide${question.category === '音乐' ? '' : ' hidden'}><b>音乐题提示词要求：</b><span>提示词中须明确要求模型导出单个 .mp3 音频文件。</span><button class="link" type="button" data-act="insert-mp3-note">插入导出 MP3 要求</button></p><p class="fine music-prompt-guide" data-pdf-prompt-guide${question.category === '静态网页' && question.subcategory === 'PDF' ? '' : ' hidden'}><b>PDF 题提示词要求：</b><span>建议在提示词中明确要求模型生成并导出为单个 .pdf 文件。</span><button class="link" type="button" data-act="insert-pdf-note">插入导出 PDF 要求</button></p><p class="fine">题库搜索会匹配提示词全文，技术栈、主题等写在提示词里即可，不另设标签。</p></label>
+          <div class="field"><div class="field-head"><label for="publish-prompt">${label('prompt', '完整提示词')}</label>
+              <div class="seg" role="group" aria-label="提示词显示方式"><button type="button" data-prompt-view="edit" aria-pressed="true">编写</button><button type="button" data-prompt-view="preview" aria-pressed="false">预览</button></div></div>
+            <textarea class="input" id="publish-prompt" name="prompt" required data-limit="20000" rows="12" placeholder="${promptPlaceholder(question)}">${esc(question.prompt)}</textarea>
+            <div class="prompt-preview" data-prompt-preview hidden></div>
+            <p class="fine music-prompt-guide" data-music-prompt-guide${question.category === '音乐' ? '' : ' hidden'}><b>音乐题提示词要求：</b><span>提示词中须明确要求模型导出单个 .mp3 音频文件。</span><button class="link" type="button" data-act="insert-mp3-note">插入导出 MP3 要求</button></p><p class="fine music-prompt-guide" data-pdf-prompt-guide${question.category === '静态网页' && question.subcategory === 'PDF' ? '' : ' hidden'}><b>PDF 题提示词要求：</b><span>建议在提示词中明确要求模型生成并导出为单个 .pdf 文件。</span><button class="link" type="button" data-act="insert-pdf-note">插入导出 PDF 要求</button></p><p class="fine">题库搜索会匹配提示词全文，技术栈、主题等写在提示词里即可，不另设标签。</p></div>
           ${refs ? '<div data-ref-host></div>' : ''}
           <div class="field" data-formats>${formatField()}</div>
           ${original ? sampleField() : ''}
           <p class="form-error" role="alert"></p>
           ${original ? `<div class="form-actions"><button class="btn primary" type="submit" value="resubmit">重新提交审核${icon('right')}</button><a class="btn" href="#/me/questions">取消</a><span class="fine">内容和上次相同时不能提交。</span></div>`
             : `<div class="form-actions" data-form-actions></div>`}
+          ${DRAFT_NOTE}
         </form>
         ${original ? '<aside class="publish-note"><h3>重新提交会怎样</h3><p>题目回到「等待人工审核」，管理员会看到上次意见和你改了哪些地方。</p><p>不再检查发起资格；重新进入待审，计入待审数量。</p><p>通过前只有你能看到。也可以回到「我的题目」删除这道题。</p></aside>'
           : '<aside class="publish-note"><h3>一道可比较的题目</h3><p>简述说明测试目标。<br>类型决定提交格式，领域方便读者找到它。<br>提示词作为所有作品的共同依据。</p><p>可以选择附上一份用这份提示词生成的模型结果，让管理员和大家更快看到它能做出什么。</p><p>题目由管理员人工审核，示例结果另做内容审核；通过前只有你能看到。测试文字、灌水或广告不会通过。</p></aside>'}
@@ -190,12 +248,14 @@ export function mount(root, ctx) {
     setPageTitle([original ? '修改后重新提交' : '发起题目', ctx.DATA.title]);
     const form = $('.publish-form', root);
     const error = $('.form-error', form);
+    syncAuth();
     syncKept();
     syncDomains(form);
     if (refs) refs.mount($('[data-ref-host]', form));
+    $$('[data-limit]', form).forEach(syncCount);
+    showDraftNote(root, restored);
     const markChanged = () => {
-      if (original) error.textContent = '';
-      for (const name of original ? ['title', 'summary', 'prompt'] : []) $(`[data-changed="${name}"]`, form).hidden = $(`[name="${name}"]`, form).value.trim() === (original[name] ?? '').trim();
+      for (const name of original ? TEXTS : []) $(`[data-changed="${name}"]`, form).hidden = $(`[name="${name}"]`, form).value.trim() === (original[name] ?? '').trim();
     };
     markChanged();
     const syncCategoryHints = () => {
@@ -215,9 +275,25 @@ export function mount(root, ctx) {
       const area = $('[name="prompt"]', form);
       if (area) area.placeholder = promptPlaceholder(question);
     };
-    root.oninput = (event) => { if (event.target.matches('[name="prompt"]')) refs?.advise(); markChanged(); };
+    // 预览 shows the prompt as the question page will: verbatim, after its reference images.
+    function setPromptView(view) {
+      const preview = view === 'preview', area = promptArea(), box = $('[data-prompt-preview]', form);
+      if (!box || preview === !box.hidden) return;
+      if (preview) {
+        const images = refs?.previews() ?? [];
+        box.innerHTML = `${referenceSheet(images, { key: PREVIEW_REFS, credit: refs?.credit(), download: false })}${area.value.trim()
+          ? `<pre data-i18n-ignore>${linkReferences(area.value.trim(), images, PREVIEW_REFS)}</pre>` : '<p class="fine">还没有填写提示词。</p>'}`;
+      }
+      area.hidden = preview;
+      box.hidden = !preview;
+      $$('[data-prompt-view]', form).forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.promptView === view)));
+    }
+    // Any edit answers a refusal by the server; the problems found here clear themselves (work-fields.js).
+    const edited = () => { if (!$('.has-problem', form)) error.textContent = ''; draft.save(); };
+    root.oninput = (event) => { if (event.target.matches('[name="prompt"]')) refs?.advise(); markChanged(); edited(); };
     root.onchange = (event) => {
-      if (event.target.matches('[name="domains"]')) { syncDomains(form); error.textContent = ''; return; }
+      edited();
+      if (event.target.matches('[name="domains"]')) { syncDomains(form); return; }
       if (event.target.matches('[name="subcategory"]')) {
         question.subcategory = event.target.value;
         if (question.category === '静态网页') {
@@ -225,7 +301,6 @@ export function mount(root, ctx) {
           $('[data-formats]', form).innerHTML = formatField();
         }
         syncCategoryHints();
-        error.textContent = '';
         return;
       }
       if (!event.target.matches('[name="category"]')) return;
@@ -239,83 +314,94 @@ export function mount(root, ctx) {
         : [...categoryOf(question.category).templates];
       $('[data-formats]', form).innerHTML = formatField();
       syncCategoryHints();
-      error.textContent = '';
     };
-    root.onclick = (event) => {
-      if (event.target.closest('[data-act="insert-mp3-note"]')) {
-        insertNote('请通过代码制作完整音乐，并导出为单个标准的 .mp3 音频文件。', { section: false });
-        error.textContent = '';
-        return;
+    root.onclick = async (event) => {
+      const view = event.target.closest('[data-prompt-view]');
+      if (view) return setPromptView(view.dataset.promptView);
+      const act = event.target.closest('[data-act]')?.dataset.act;
+      if (act?.startsWith('insert-')) {
+        setPromptView('edit');
+        insertNote(act === 'insert-mp3-note' ? '请通过代码制作完整音乐，并导出为单个标准的 .mp3 音频文件。' : '请生成并导出为单个标准的 .pdf 文档文件。', { section: false });
       }
-      if (event.target.closest('[data-act="insert-pdf-note"]')) {
-        insertNote('请生成并导出为单个标准的 .pdf 文档文件。', { section: false });
-        error.textContent = '';
-        return;
+      if (act === 'to-sample') form.requestSubmit($('button[value="sample"]', form));
+      if (act === 'toggle-samples') { removeSamples = !removeSamples; $('[data-samples]', form).outerHTML = sampleField(); }
+      if (act === 'forget-draft' && await confirmDialog({ title: '清空已填写的内容？', message: original ? '表单会回到你上次提交的内容。' : '题目信息和参考图都会清空，不能恢复。', confirm: '清空重写', danger: true }) && active) {
+        draft.clear();
+        if (original) question = submitted();
+        restoreDraft();
+        showForm();
+        scrollTo({ top: 0 });
       }
-      if (event.target.closest('[data-act="to-sample"]')) form.requestSubmit($('button[value="sample"]', form));
-      if (event.target.closest('[data-act="toggle-samples"]')) { removeSamples = !removeSamples; $('[data-samples]', form).outerHTML = sampleField(); }
     };
-    root.onkeydown = null;
+    root.onkeydown = nextFieldOnEnter;
     async function submitQuestion(mode, { fromHistory = false } = {}) {
       error.textContent = '';
-      try {
-        if (!(await requireUser('登录后即可附带示例发起题目')) || !active) return false;
-      } catch (err) { error.textContent = err.message; return false; }
-      const owner = accountVersion();
-      const current = () => active && owner === accountVersion() && $('.publish-form', root) === form;
-      if (!current()) return false;
-      const data = new FormData(form);
-      for (const [name, label] of [['title', '题目标题'], ['summary', '测试简述'], ['prompt', '完整提示词']]) {
-        if (!String(data.get(name)).trim()) { error.textContent = `请填写${label}`; $(`[name="${name}"]`, form).focus(); return false; }
-      }
-      if (!categoryOf(data.get('category'))) { error.textContent = '请选择题目类型'; $('[name="category"]', form).focus(); return false; }
-      if (String(data.get('category')) === '音乐' && !/mp3/i.test(String(data.get('prompt')))) {
-        error.textContent = '音乐题的完整提示词中须明确要求导出 MP3（请包含 .mp3 或 MP3 导出说明）';
-        $('[name="prompt"]', form).focus();
-        return false;
-      }
-      if (!data.getAll('domains').length) { error.textContent = '请选择所属领域'; $('[name="domains"]', form).focus(); return false; }
-      const category = String(data.get('category'));
-      const subcategory = String(data.get('subcategory') ?? '').trim();
-      const rawTemplates = data.getAll('templates');
+      setPromptView('edit');
+      const typed = readForm(form), { category, subcategory, domains } = typed;
+      const [title, summary, prompt] = TEXTS.map((name) => typed[name].trim());
       const templates = category === '静态网页' && subcategory === 'PDF'
         ? ['pdf']
         : category === '静态网页' && (subcategory === '网页' || subcategory === '像素画')
           ? ['static']
-          : rawTemplates;
-      if (!templates.length) { error.textContent = '请至少选择一种提交格式'; return false; }
+          : typed.templates;
+      const problems = [];
+      const need = (ok, name, message, more) => { if (!ok) problems.push({ name, message, ...more }); };
+      const fits = (name, message) => need(!overLimit(form.elements[name]), name, message, { missing: false });
+      need(title, 'title', '请填写题目标题');
+      fits('title', '题目标题最多 70 字，请删减');
+      need(summary, 'summary', '请填写测试简述');
+      fits('summary', '测试简述最多 400 字，请删减');
+      need(categoryOf(category), 'category', '请选择题目类型');
+      need(domains.length, 'domains', '请选择所属领域');
+      need(prompt, 'prompt', '请填写完整提示词');
+      fits('prompt', '完整提示词最多 20000 字，请删减');
+      need(!prompt || category !== '音乐' || /mp3/i.test(prompt), 'prompt', '音乐题的完整提示词中须明确要求导出 MP3（请包含 .mp3 或 MP3 导出说明）',
+        { missing: false, solved: () => /mp3/i.test(form.elements.prompt.value) });
+      need(!categoryOf(category) || templates.length, 'templates', '请至少选择一种提交格式');
+      if (showProblems(form, problems, error)) return false;
       if (refs?.blocker()) { error.textContent = refs.blocker(); return false; }
+      try {
+        if (!(await requireUser('登录后继续，已填写的内容会保留')) || !active) return false;
+      } catch (err) { error.textContent = err.message; return false; }
+      const owner = accountVersion();
+      const here = () => active && $('.publish-form', root) === form;
+      const current = () => here() && owner === accountVersion();
+      if (!current()) return false;
       const before = JSON.stringify(question);
-      question = { title: String(data.get('title')).trim(), summary: String(data.get('summary')).trim(), category, subcategory, domains: data.getAll('domains'), prompt: String(data.get('prompt')).trim(),
+      question = { title, summary, category, subcategory, domains, prompt,
         templates, ...(refs?.value().length ? { references: refs.value(), referenceCredit: refs.credit() } : {}) };
-      if (mode === 'sample') { enterSample({ fromHistory, changed: before !== JSON.stringify(question) }); return true; }
+      if (mode === 'sample') { draft.flush(); enterSample({ fromHistory, changed: before !== JSON.stringify(question) }); return true; }
       const kept = flow?.kept();
       if (kept && !(await confirmDialog({ accountBound: true, title: '单独提交题目？', message: `已附上的示例结果「${kept.file}」会被丢弃，题目单独进入审核。`, confirm: '丢弃示例并提交' }))) return false;
       if (!current()) return false;
       const buttons = $$('button[type="submit"]', form);
-      buttons.forEach((button) => { button.disabled = true; });
+      const lock = (disabled) => buttons.forEach((button) => { button.disabled = disabled; });
+      lock(true);
+      // The form stays as it was after any failure; after an expired session it waits for the sign-in.
+      const failed = (err) => {
+        if (here()) lock(false);
+        if (current()) error.textContent = err.message;
+        return false;
+      };
       if (original) {
         // Unchanged references stay out of the request; the server rejects a resubmission that changes nothing.
-        const { title, summary, category, subcategory, domains, prompt, templates } = question;
         try {
           const { question: saved } = await api(`questions/${encodeURIComponent(original.id)}/resubmit`, { method: 'POST',
             body: { title, summary, category, domains, prompt, templates,
               ...(subcategory !== (original.subcategory ?? '') ? { subcategory } : {}),
               ...(refs?.changed() ? { references: refs.value(), referenceCredit: refs.credit() } : {}), removeSamples } });
           if (!current()) return false;
+          draft.clear();
           toast('已重新提交，等待人工审核');
           await refreshPlatform('question');
           if (current()) showResubmitted(saved);
-        } catch (err) {
-          if (!current()) return false;
-          error.textContent = err.message;
-          buttons.forEach((button) => { button.disabled = false; });
-        }
-        return;
+          return true;
+        } catch (err) { return failed(err); }
       }
       try {
         const result = await api('questions', { method: 'POST', body: question });
         if (!current()) return false;
+        draft.clear();
         toast('题目已提交，等待人工审核');
         flow?.drop();
         flow = null;
@@ -323,16 +409,13 @@ export function mount(root, ctx) {
         if (current()) showDone(result);
         return true;
       } catch (err) {
-        if (!current()) return false;
-        error.textContent = err.message;
-        if (err.code === 'level_required') {
+        if (err.code === 'level_required' && current()) {
           // Demoted while writing: the block replaces the form's top, what was typed stays.
           stopGate?.();
           const host = $('[data-form-gate]', root);
           if (host) { stopGate = levelGate(host, 'question'); host.scrollIntoView({ block: 'center' }); }
         }
-        buttons.forEach((button) => { button.disabled = false; });
-        return false;
+        return failed(err);
       }
     }
     // Keep the form locked through authorization, confirmation and the write.
@@ -349,6 +432,27 @@ export function mount(root, ctx) {
       void proceed(event.submitter?.value === 'sample' ? 'sample' : 'plain');
     };
   }
+
+  // A picture dropped or pasted anywhere on the form joins the reference images. Any other file is refused
+  // here, or the browser would open it in place of the page.
+  function takeImages(files) {
+    void refs?.add(files);
+    $('[data-ref-host]', root)?.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' });
+  }
+  const onDrop = (event) => {
+    if (showing !== 'form' || event.defaultPrevented || ![...(event.dataTransfer?.types ?? [])].includes('Files')) return;
+    event.preventDefault();
+    if (event.type === 'drop') takeImages([...event.dataTransfer.files]);
+  };
+  const onPaste = (event) => {
+    const { files = [], types = [] } = event.clipboardData ?? {};
+    // Text copied from an office program brings a picture of itself along; the text is what is meant.
+    if (showing !== 'form' || !refs || !files.length || [...types].includes('text/plain')) return;
+    event.preventDefault();
+    takeImages([...files]);
+  };
+  const pageEvents = { dragover: onDrop, drop: onDrop, paste: onPaste };
+  Object.entries(pageEvents).forEach(([type, listener]) => addEventListener(type, listener));
 
   // The form says what it holds of a result left to edit the question, and leads back to it.
   function syncKept() {
@@ -466,7 +570,7 @@ export function mount(root, ctx) {
   // Shown after a question is submitted without a result; the upload flow draws its own.
   function showDone(result) {
     showing = 'done';
-    root.innerHTML = `${ctx.pageStart({ title: '发起题目', section: 'new', heading: '题目已提交审核', meta: sideSteps(0) })}
+    root.innerHTML = `${ctx.pageStart({ title: '发起题目', section: 'new', heading: '题目已提交审核' })}
       <section class="block wrap">${done(result)}</section>${ctx.pageEnd()}`;
     root.onclick = (event) => {
       if (event.target.closest('[data-act="new-question"]')) newQuestion();
@@ -476,9 +580,8 @@ export function mount(root, ctx) {
   function newQuestion() {
     flow?.destroy();
     flow = null;
-    question = blank();
-    refs?.destroy();
-    refs = newEditor();
+    draft.clear();
+    restoreDraft();
     showForm();
   }
   function showResubmitted(saved) {
@@ -513,6 +616,7 @@ export function mount(root, ctx) {
         const owner = accountVersion();
         const result = await api('questions', { method: 'POST', body: { ...question, draftId, confirmed, work } });
         if (!active || owner !== accountVersion()) return result;
+        draft.clear();
         toast('题目已提交，等待人工审核');
         await refreshPlatform('question');
         return result;
@@ -525,33 +629,46 @@ export function mount(root, ctx) {
     });
   }
 
+  if (!resubmitId) restoreDraft();
   const ready = resubmitId ? loadResubmit() : showForm();
   return {
     ready,
     onPlatformChange(reason) {
+      const change = draft.follow();
+      if (change === 'expired' && (showing === 'upload' || showing === 'form' && snapshot())) void signInAgain();
       if (resubmitId) {
-        if (reason === 'session' || reason === 'identity') void loadResubmit();
+        if (change !== 'expired' && (reason === 'session' || reason === 'identity')) void loadResubmit();
         return;
       }
-      if (showing === 'upload') flow.onPlatformChange?.(reason);
-      else {
-        const auth = $('[data-publish-auth]', root);
-        if (auth) auth.hidden = Boolean(platform.user);
-        // A result held for the form follows the account too; signing out discards it.
-        if (flow) {
-          flow.onPlatformChange(reason);
-          if (!flow.kept()) { flow.destroy(); flow = null; }
-          syncKept();
-        }
+      if (change === 'changed' || change === 'adopted' && showing === 'form' && !snapshot()) {
+        // Nothing of the earlier account stays; the new one finds its own draft.
+        flow?.destroy();
+        flow = null;
+        restoreDraft();
+        showForm();
+        return;
       }
-      // Passing the test (or a demotion) swaps the block and the form.
-      if (reason === 'session' && ['form', 'gate'].includes(showing) && gated() !== (showing === 'gate')) showForm();
+      if (showing === 'upload') { flow.onPlatformChange(reason); return; }
+      syncAuth();
+      // A result held for the form follows the account too.
+      if (flow) {
+        flow.onPlatformChange(reason);
+        if (!flow.kept()) { flow.destroy(); flow = null; }
+        syncKept();
+      }
+      // Passing the test (or a demotion) swaps the block and the form; what was typed waits in both.
+      if (['form', 'gate'].includes(showing) && gated() !== (showing === 'gate')) {
+        if (showing === 'form') question = { ...question, ...readForm() };
+        showForm();
+      }
     },
     destroy() {
       active = false;
       readRun++;
       readController?.abort();
+      draft.destroy();
       removeEventListener('popstate', onPopState);
+      Object.entries(pageEvents).forEach(([type, listener]) => removeEventListener(type, listener));
       stopGate?.();
       flow?.destroy();
       refs?.destroy();

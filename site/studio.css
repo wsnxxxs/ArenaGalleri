@@ -1009,7 +1009,7 @@ button.ref-tile:hover img.is-loaded { transform: scale(1.045); }
 .aside-block h3 { font: 500 18px/1.5 var(--serif); }
 .notice { align-items: center; flex-wrap: wrap; border-radius: 6px; }
 .notice p { min-width: 160px; font-size: 13px; }
-.sample-kept p > b, .notice.is-stale p > b { display: block; margin-bottom: 2px; color: var(--ink); }
+.sample-kept p > b, .notice.is-stale p > b, .notice.has-lead p > b { display: block; margin-bottom: 2px; color: var(--ink); }
 .notice.is-stale { border-color: var(--accent); background: var(--accent-soft); }
 .notice.is-stale > .i { color: var(--accent); }
 .step-body > .notice.is-stale { margin-bottom: 14px; }
@@ -1019,8 +1019,15 @@ button.ref-tile:hover img.is-loaded { transform: scale(1.045); }
 .field-label { font-size: 12px; }
 .publish-layout { display: grid; grid-template-columns: minmax(0, 680px) minmax(180px, 1fr); gap: 36px; align-items: start; }
 .publish-form .field { margin-bottom: 23px; }
-.publish-form textarea { resize: vertical; }
+.publish-form > .fine { margin-bottom: 18px; }
+.publish-form textarea, .submit-form textarea { field-sizing: content; max-height: 70vh; resize: vertical; }
+.publish-form textarea[name="summary"] { min-height: 84px; }
+.prompt-preview { max-height: 70vh; padding: 14px 16px; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); }
+.prompt-preview pre { margin: 0; color: var(--ink-2); font: 13px/1.95 var(--serif); white-space: pre-wrap; overflow-wrap: anywhere; }
+.prompt-preview .ref-sheet { max-width: 520px; margin: 0 0 16px; }
+.prompt-preview .fine { margin: 0; }
 .publish-form textarea[name="prompt"] { min-height: 250px; font: 13px/1.8 var(--mono); }
+@media (pointer: coarse) { .publish-form textarea[name="prompt"] { font-size: 16px; } }
 .format-options { display: flex; flex-wrap: wrap; gap: 12px 24px; margin-top: 9px; }
 .format-options label { display: flex; align-items: center; gap: 7px; color: var(--ink-2); font-size: 13px; }
 .format-options input { accent-color: var(--ink); }

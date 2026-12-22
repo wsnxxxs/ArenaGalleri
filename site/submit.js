@@ -2,17 +2,19 @@
 // platform sandbox → 03 describe the work and submit. The staged draft runs from its own
 // origin with a small probe that reports load time, errors and blocked requests.
 // After submitting, one stage track shows where the work is and follows it while it waits.
-import { $, $$, esc, formatBytes, formatTime, icon } from './ui.js';
+// Typed text is kept in this tab (drafts.js); an uploaded file is kept by the server for 24 hours.
+import { $, $$, esc, formatBytes, formatTime, icon, reducedMotion } from './ui.js';
 import { setPageTitle } from './i18n.js';
-import { accountVersion, api, can, isStaff, metricsInfo, needsEmail, platform, refreshPlatform, toast } from './platform.js';
+import { accountVersion, api, can, confirmDialog, isStaff, metricsInfo, needsEmail, platform, refreshPlatform, requireUser, toast } from './platform.js';
 import { levelGate } from './level-gate.js';
 import { createUploadRequest, resolveApiMedia } from './platform-api.js';
-import { onWorkFieldChange, readWorkFields, registeredModel, workFieldsHtml } from './work-fields.js';
+import { checkWorkFields, nextFieldOnEnter, onWorkFieldChange, registeredModel, showProblems, syncCount, workFieldsHtml } from './work-fields.js';
 import { bindUsageEntry, saveUsage, usageEntryHtml } from './usage-entry.js';
 import { loadPricing } from './usage-view.js';
-import { TEMPLATE_LABELS, benchmarkTask, templatesOf } from './categories.js';
+import { TEMPLATE_LABELS, benchmarkTask, templatesOf, votedTask } from './categories.js';
 import { MUSIC_LLM_NOTICE, PDF_SUBCATEGORY_NOTICE } from './question-fields.js';
 import { linkReferences, referenceSheet } from './references.js';
+import { DRAFT_NOTE, draftStore, keepInTab, recallInTab, showDraftNote, signInAgain } from './drafts.js';
 
 const SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-pointer-lock allow-downloads';
 const VIEWS = { desktop: { width: 1440, height: 900, label: '桌面 1440×900' }, phone: { width: 390, height: 844, label: '手机 390×844' } };
@@ -21,13 +23,21 @@ const TRIAL_TIMEOUT = 30000;
 const POLL_MS = 15000;
 const POLL_LIMIT = 40;
 
-// What each format's dropzone accepts: the picker filter, the name check and its message.
+// What each format's dropzone accepts: the picker filter, the name check, its prompt with a mouse and on a
+// touch screen, and what a wrong file is told.
 const FILES = {
-  text: { accept: '.txt,.md,.markdown,text/plain,text/markdown', pattern: /\.(txt|md|markdown)$/i, prompt: '拖入 .txt 或 .md 文本文件', error: '文学作品请上传 .txt 或 .md 文本文件' },
-  static: { accept: '.html,.htm,text/html', pattern: /\.html?$/i, prompt: '拖入单个 HTML 文件', error: '设计和三维作品请上传单个 .html 文件' },
-  audio: { accept: '.mp3,audio/mpeg', pattern: /\.mp3$/i, prompt: '拖入单个 .mp3 音频文件', error: '音乐作品必须只上传一个 .mp3 文件（不接受压缩包或其他音频格式）' },
-  pdf: { accept: '.pdf,application/pdf', pattern: /\.pdf$/i, prompt: '拖入单个 .pdf 文件', error: 'PDF 题目只接受单个 .pdf 文件，不接受 HTML 或其他格式' },
+  text: { accept: '.txt,.md,.markdown,text/plain,text/markdown', pattern: /\.(txt|md|markdown)$/i, prompt: '拖入 .txt 或 .md 文本文件', pick: '选择 .txt 或 .md 文件', error: '文学作品请上传 .txt 或 .md 文本文件' },
+  static: { accept: '.html,.htm,text/html', pattern: /\.html?$/i, prompt: '拖入单个 HTML 文件', pick: '选择 HTML 文件', error: '设计和三维作品请上传单个 .html 文件' },
+  audio: { accept: '.mp3,audio/mpeg', pattern: /\.mp3$/i, prompt: '拖入单个 .mp3 音频文件', pick: '选择 .mp3 文件', error: '音乐作品必须只上传一个 .mp3 文件（不接受压缩包或其他音频格式）' },
+  pdf: { accept: '.pdf,application/pdf', pattern: /\.pdf$/i, prompt: '拖入单个 .pdf 文件', pick: '选择 .pdf 文件', error: 'PDF 题目只接受单个 .pdf 文件，不接受 HTML 或其他格式' },
 };
+const COVER_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+// A whole page copied from a chat window, perhaps still inside its code fence.
+const PAGE = /^(?:<!--[\s\S]*?-->\s*)*(?:<!doctype html|<html[\s>])/i;
+const pageCode = (text) => { const code = text.trim().replace(/^```\w*\n([\s\S]*?)\n?```$/, '$1').trim(); return PAGE.test(code) ? code : ''; };
+// What an author types about a work, and what the next upload in this tab may start from.
+const TYPED = ['title', 'promptVariant', 'modelName', 'vendor', 'effort', 'harnessName', 'summary', 'note'];
+const REUSED = ['modelName', 'vendor', 'effort', 'harnessName', 'providerId', 'generationMode', 'humanIntervention'];
 // A page is one HTML file of at most 30 MB, whatever the server would take.
 const HTML_BYTES = 30 * 1024 * 1024;
 // Text is pasted or dropped into one box; pasted text goes up as a file of the chosen format.
@@ -39,6 +49,13 @@ const freshTrial = () => ({ booted: false, loaded: false, loadMs: null, errors: 
 function checkRow({ state, label, detail }) {
   const mark = { ok: 'check', warn: 'alert', info: 'guide', fail: 'close', wait: 'clock' }[state] ?? 'clock';
   return `<li class="check is-${state}">${icon(mark)}<span><b>${esc(label)}</b>${esc(detail)}</span></li>`;
+}
+// What passed folds into one line, so the next step stays in view; warnings and failures are listed.
+function checkList(rows) {
+  const passed = rows.filter((row) => ['ok', 'info'].includes(row.state)), rest = rows.filter((row) => !passed.includes(row));
+  const count = passed.filter((row) => row.state === 'ok').length;
+  if (count < 2) return rows.map(checkRow).join('');
+  return `${rest.map(checkRow).join('')}<li class="check-fold"><details><summary>${icon('check')}<b>${rest.length ? `其余 ${count} 项检查通过` : `${count} 项检查通过`}</b>${icon('next')}</summary><ul class="checks">${passed.map(checkRow).join('')}</ul></details></li>`;
 }
 
 // Content moderation may be on without a working automatic check (no screenshots, no key);
@@ -89,14 +106,22 @@ export function mount(root, ctx) {
     return {};
   }
   // Below Lv1 the form gives way to the way to the qualification test.
-  if (platform.user && !can('canSubmitWork')) {
+  const gated = () => Boolean(platform.user) && !can('canSubmitWork');
+  let page = null, atGate = false;
+  function open() {
+    page?.destroy();
+    atGate = gated();
+    if (!atGate) { page = uploadFlow(root, ctx, { task }); return; }
     root.innerHTML = `${ctx.pageStart({ title: '上传作品', section: 'questions', heading: '交一份你的答案', description: '每份作品都对应一道明确的题目。',
       crumbs: [ctx.LIBRARY, { text: task.title, original: true, href: ctx.taskHref(task) }, { text: '上传作品' }] })}
       <section class="block wrap"><div data-gate></div></section>${ctx.pageEnd()}`;
-    const stop = levelGate($('[data-gate]', root), 'work');
-    return { destroy: stop };
+    page = { destroy: levelGate($('[data-gate]', root), 'work') };
   }
-  return uploadFlow(root, ctx, { task });
+  open();
+  return {
+    onPlatformChange(reason) { if (gated() !== atGate) open(); else page.onPlatformChange?.(reason); },
+    destroy() { page.destroy(); },
+  };
 }
 
 // The three upload steps, shared by uploading to a task and by publishing a new question
@@ -114,8 +139,10 @@ export function uploadFlow(root, ctx, options) {
   let active = true, suspended = false;
   const state = {
     task, template: templates[0],
-    progress: 0, loaded: 0, total: 0, uploading: false, draft: null, error: '',
-    trial: freshTrial(), view: 'desktop', confirmed: false, cover: null,
+    // file: what is being sent, kept after a failure that sending it again may cure.
+    progress: 0, loaded: 0, total: 0, uploading: false, file: null, draft: null, error: '',
+    // On a phone the phone view is the one that can be tried by hand.
+    trial: freshTrial(), view: globalThis.matchMedia?.('(max-width: 760px)').matches ? 'phone' : 'desktop', confirmed: false, cover: null,
     submitting: false, work: null, result: null, xhr: null, timer: 0, poll: 0, polls: 0,
     resumable: null, resultOwner: null, peek: task.promptVariants?.[0]?.id ?? null,
     // fields: the info form's values while it is off screen; notice: why a resumed draft needs
@@ -125,7 +152,27 @@ export function uploadFlow(root, ctx, options) {
     text: '', textFormat: 'md',
     // usage: an administrator's 「用量」 entry while the form redraws; members never get the block.
     usage: {},
+    // restored: the text and the fields came back from this tab's draft.
+    restored: false,
   };
+  const draft = draftStore(`upload:${draftTask}`, { read: snapshot, busy: () => state.uploading || state.submitting,
+    onState: (kept) => showDraftNote(root, kept) });
+  // The attestation and the trial are never restored: they are about this upload.
+  function snapshot() {
+    if (state.result) return null;
+    saveFields();
+    const fields = (state.fields ?? []).filter((field) => !field.check && !field.name.startsWith('usage_'));
+    const typed = state.text.trim() || fields.some((field) => TYPED.includes(field.name) && field.value.trim())
+      || Object.values(state.usage.texts ?? {}).some(Boolean);
+    return typed ? { template: state.template, text: state.text, textFormat: state.textFormat, fields, usage: state.usage } : null;
+  }
+  function loadDraft() {
+    const saved = draft.load();
+    state.restored = Boolean(saved);
+    if (!saved) return;
+    const { template, ...rest } = saved;
+    Object.assign(state, rest, templates.includes(template) ? { template } : {});
+  }
   let usageEntry = null;
   const isText = () => state.template === 'text';
   const isAudio = () => state.template === 'audio' || task.category === '音乐';
@@ -164,10 +211,13 @@ export function uploadFlow(root, ctx, options) {
 
   function stepOne() {
     const taskLabel = options.lead ? '' : `<div class="upload-task"><span>当前题目 · 固定关联</span><a data-i18n-ignore href="${ctx.taskHref(task)}">${esc(task.title)}${icon('arrow')}</a></div>`;
-    if (!platform.user) {
-      return `<div class="step-body">${taskLabel}<div class="notice">${icon('user')}<p>登录后上传到这道题，并在「个人中心」里跟进审核结果。</p><button class="btn primary sm" data-auth="login">登录 / 注册</button></div></div>`;
+    const { summary, rules } = fileRules();
+    const allRules = `<details class="fold"><summary>${icon('next')}${isText() ? '全部原文要求' : '全部文件要求'}</summary><ul class="plain">${rules.map((rule) => `<li>${rule}</li>`).join('')}</ul></details>`;
+    if (!platform.user && !state.draft) {
+      return `<div class="step-body">${taskLabel}<div class="notice has-lead">${icon('user')}<p><b>上传作品需要 Lv1 认证成员</b><span>登录后通过资格考试即可，随后在「个人中心」跟进审核结果。</span></p><button class="btn primary sm" data-auth="login">登录 / 注册</button></div>
+        ${options.lead ? '' : promptPeek()}${allRules}</div>`;
     }
-    if (needsEmail()) {
+    if (needsEmail() && !state.draft) {
       return `<div class="step-body">${taskLabel}<div class="notice">${icon('mail')}<p>账号需要先绑定邮箱，才能上传作品。</p><button class="btn primary sm" data-bind-email>绑定邮箱</button></div></div>`;
     }
     const musicNotice = isAudio() ? `<div class="notice music-llm-notice" data-selected="1">${icon('music')}<p>${esc(MUSIC_LLM_NOTICE)}</p></div>` : '';
@@ -177,28 +227,28 @@ export function uploadFlow(root, ctx, options) {
       return `<div class="step-body">${taskLabel}${musicNotice}${pdfNotice}
         ${state.notice === 'prompt' ? `<div class="notice is-stale" data-sample-notice>${icon('alert')}<p><b>提示词改过了</b>示例结果需要按新的提示词生成。如果这份文件是按旧提示词生成的，请点「重新选择文件」替换；仍然适用的话，在下面重新确认试加载即可。</p></div>` : ''}
         <p class="file-line">${icon('file')}<b data-i18n-ignore>${esc(d.sourceName)}</b><span>${d.files} 个文件 · ${formatBytes(d.bytes)}</span></p>
-        <ul class="checks">${d.checks.map(checkRow).join('')}</ul>
+        <ul class="checks">${checkList(d.checks)}</ul>
       </div>`;
     }
-    const { summary, rules } = fileRules();
     const picker = state.uploading
       ? `<div class="upload-progress" data-upload-progress><b data-progress-label>${progressLabel()}</b><button class="btn sm" type="button" data-act="cancel-upload">取消</button>
-          <span class="progress"><i style="width:${Math.round(state.progress * 100)}%"></i></span><span data-progress-bytes>${progressBytes()}</span></div>`
+          <span class="progress" role="progressbar" aria-label="上传进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(state.progress * 100)}"><i style="width:${Math.round(state.progress * 100)}%"></i></span><span data-progress-bytes>${progressBytes()}</span></div>`
       : isText() ? textEntry()
       : `<div class="dropzone" data-drop tabindex="0" role="button" aria-label="选择或拖入作品文件">
-          ${icon('upload')}<b>${FILES[state.template].prompt}</b>
-          <span class="drop-meta"><span>或点击选择</span>${summary.map((item) => `<span>${item}</span>`).join('')}</span>
+          ${icon('upload')}<b class="drop-idle">${FILES[state.template].prompt}</b><b class="drop-touch">${FILES[state.template].pick}</b><b class="drop-over">松开鼠标，开始上传</b>
+          <span class="drop-meta"><span class="drop-idle">或点击选择</span>${summary.map((item) => `<span>${item}</span>`).join('')}</span>
           <input type="file" accept="${FILES[state.template].accept}" hidden>
-        </div>`;
+        </div>${state.template === 'static' ? '<p class="fine drop-paste"><span>只有代码、没有文件？复制完整代码后</span> <button class="link" type="button" data-act="paste-code">粘贴 HTML 代码</button></p>' : ''}`;
     return `<div class="step-body">${taskLabel}${musicNotice}${pdfNotice}
       ${templates.length > 1 ? `<label class="field"><span class="field-label">提交格式</span><select class="input" data-template${state.uploading ? ' disabled' : ''}>${templates.map((value) => `<option value="${value}"${value === state.template ? ' selected' : ''}>${TEMPLATE_LABELS[value]}</option>`).join('')}</select></label>` : ''}
       ${options.lead ? '' : promptPeek()}
       ${state.notice?.file ? `<div class="notice is-stale" data-sample-notice>${icon('alert')}<p><b>原来的文件不再适用</b><span>提交格式改为</span> <span>${esc(TEMPLATE_LABELS[state.template])}</span> · <span>已移除文件</span> <span data-i18n-ignore>${esc(state.notice.file)}</span> · <span>请重新选择文件。填过的结果信息会保留。</span></p></div>` : ''}
       ${state.resumable && !state.uploading ? `<div class="notice resume-draft">${icon('clock')}<p><span>你之前上传过</span> <span data-i18n-ignore>${esc(state.resumable.sourceName)}</span> · <span>试加载保留到</span> <span data-i18n-time="${esc(state.resumable.expiresAt)}">${esc(formatTime(state.resumable.expiresAt))}</span></p><button class="btn primary sm" type="button" data-act="resume">继续试加载</button><button class="btn sm" type="button" data-act="drop-draft">丢弃</button></div>` : ''}
+      ${state.restored && !state.uploading ? `<div class="notice draft-restored">${icon('check')}<p>${isText() ? '已恢复你上次没写完的内容。' : '上次填写的作品信息还在，确认试加载后会自动带出。'}</p><button class="btn sm" type="button" data-act="forget-draft">清空重写</button></div>` : ''}
+      ${state.error ? `<div class="upload-error" role="alert"><p class="form-error">${esc(state.error)}</p>${state.file ? `<button class="btn sm" type="button" data-act="retry">${icon('reload')}重新上传</button>` : ''}</div>` : ''}
       ${pendingFull() ? `<div class="notice">${icon('clock')}<p>你已有 ${platform.me.pending} 件作品在等待核验，核验之后再上传新的作品吧。</p></div>` : picker}
-      ${pendingFull() ? '' : '<p class="fine">网络较慢时，上传可能需要较长时间。请保持页面打开；长时间没有进展，可取消后重试。</p>'}
-      ${state.error ? `<p class="form-error" role="alert">${esc(state.error)}</p>` : ''}
-      ${pendingFull() ? '' : `<details class="fold"><summary>${icon('next')}${isText() ? '全部原文要求' : '全部文件要求'}</summary><ul class="plain">${rules.map((rule) => `<li>${rule}</li>`).join('')}</ul></details>`}
+      ${state.uploading ? '<p class="fine">网络较慢时，上传可能需要较长时间。请保持页面打开；长时间没有进展，可取消后重试。</p>' : ''}
+      ${pendingFull() ? '' : allRules}
     </div>`;
   }
 
@@ -209,7 +259,7 @@ export function uploadFlow(root, ctx, options) {
   // One box for a text result: paste the model's output, or drop a .txt / .md file on it.
   function textEntry() {
     return `<div class="text-entry" data-text-drop>
-        <textarea class="input" data-text-input rows="12" spellcheck="false" aria-label="作品原文" placeholder="粘贴模型输出的完整原文，或把 .txt / .md 文件拖到这里">${esc(state.text)}</textarea>
+        <textarea class="input" data-text-input rows="12" spellcheck="false" aria-label="作品原文" placeholder="${matchMedia('(hover: none)').matches ? '粘贴模型输出的完整原文，或选择 .txt / .md 文件' : '粘贴模型输出的完整原文，或把 .txt / .md 文件拖到这里'}">${esc(state.text)}</textarea>
         <div class="text-entry-bar">
           <div class="seg" role="group" aria-label="排版方式">${TEXT_FORMATS.map(([id, label]) => `<button type="button" data-text-format="${id}" aria-pressed="${id === state.textFormat}">${label}</button>`).join('')}</div>
           <span class="text-count${textCount() > TEXT_CHARS ? ' is-over' : ''}" data-text-count>${textCountLabel()}</span>
@@ -248,33 +298,23 @@ export function uploadFlow(root, ctx, options) {
 
   function trialChecks() {
     const t = state.trial;
-    const rows = [];
-    if (t.loaded) rows.push(checkRow({ state: 'ok', label: '页面载入', detail: `${(t.loadMs / 1000).toFixed(1)} 秒内完成载入` }));
-    else if (t.timedOut) {
-      // The probe can miss a page that works; the author may vouch for it after opening it alone.
-      rows.push(checkRow({ state: 'fail', label: '页面载入', detail: '30 秒内没有收到载入信号。在新窗口打开能正常运行就可以继续，否则请检查后重新上传。' }));
-      rows.push(`<li><label class="confirm"><input type="checkbox" data-manual${t.manual ? ' checked' : ''}><span>我已在新窗口打开，作品可以正常运行</span></label></li>`);
-    } else rows.push(checkRow({ state: 'wait', label: '页面载入', detail: '正在载入…' }));
-    if (!t.loaded) {
-      rows.push(checkRow({ state: 'wait', label: '脚本与资源', detail: '载入后检查' }));
-      return rows.join('');
-    }
-    rows.push(checkRow(t.errors.length
-      ? { state: 'warn', label: '脚本错误', detail: `捕获到 ${t.errors.length} 条：${t.errors[0]}` }
-      : { state: 'ok', label: '脚本错误', detail: '没有捕获到错误' }));
-    rows.push(checkRow(t.failed.length
-      ? { state: 'warn', label: '资源加载', detail: `${t.failed.length} 个文件载入失败：${t.failed[0]}` }
-      : { state: 'ok', label: '资源加载', detail: '引用的文件都已载入' }));
-    rows.push(checkRow(t.blocked.length
-      ? { state: 'warn', label: '外部请求', detail: `拦截了 ${t.blocked.length} 个外部请求：${[...new Set(t.blocked.map((url) => { try { return new URL(url).host; } catch { return url; } }))].slice(0, 3).join('、')}` }
-      : { state: 'ok', label: '外部请求', detail: '没有被拦截的外部请求' }));
-    if (t.paint) {
-      const drawn = t.paint.canvases || t.paint.media || t.paint.words > 20;
-      rows.push(checkRow(drawn
-        ? { state: 'ok', label: '画面内容', detail: t.paint.canvases ? `检测到 ${t.paint.canvases} 个正在显示的画布` : '页面上有可见内容' }
-        : { state: 'warn', label: '画面内容', detail: '页面看起来是空白的，请在上方确认' }));
-    } else rows.push(checkRow({ state: 'wait', label: '画面内容', detail: '载入后检查' }));
-    return rows.join('');
+    // The probe can miss a page that works; the author may vouch for it after opening it alone.
+    if (!t.loaded && t.timedOut) return `${checkRow({ state: 'fail', label: '页面载入', detail: '30 秒内没有收到载入信号。在新窗口打开能正常运行就可以继续，否则请检查后重新上传。' })}
+      <li><label class="confirm"><input type="checkbox" data-manual${t.manual ? ' checked' : ''}><span>我已在新窗口打开，作品可以正常运行</span></label></li>`;
+    if (!t.loaded) return checkRow({ state: 'wait', label: '页面载入', detail: '正在载入…' });
+    const drawn = t.paint && (t.paint.canvases || t.paint.media || t.paint.words > 20);
+    return checkList([
+      { state: 'ok', label: '页面载入', detail: `${(t.loadMs / 1000).toFixed(1)} 秒内完成载入` },
+      t.errors.length ? { state: 'warn', label: '脚本错误', detail: `捕获到 ${t.errors.length} 条：${t.errors[0]}` }
+        : { state: 'ok', label: '脚本错误', detail: '没有捕获到错误' },
+      t.failed.length ? { state: 'warn', label: '资源加载', detail: `${t.failed.length} 个文件载入失败：${t.failed[0]}` }
+        : { state: 'ok', label: '资源加载', detail: '引用的文件都已载入' },
+      t.blocked.length ? { state: 'warn', label: '外部请求', detail: `拦截了 ${t.blocked.length} 个外部请求：${[...new Set(t.blocked.map((url) => { try { return new URL(url).host; } catch { return url; } }))].slice(0, 3).join('、')}` }
+        : { state: 'ok', label: '外部请求', detail: '没有被拦截的外部请求' },
+      !t.paint ? { state: 'wait', label: '画面内容', detail: '载入后检查' }
+        : drawn ? { state: 'ok', label: '画面内容', detail: t.paint.canvases ? `检测到 ${t.paint.canvases} 个正在显示的画布` : '页面上有可见内容' }
+          : { state: 'warn', label: '画面内容', detail: '页面看起来是空白的，请在上方确认' },
+    ]);
   }
 
   const confirmText = () => {
@@ -306,18 +346,46 @@ export function uploadFlow(root, ctx, options) {
 
   const coverPick = () => `<div class="cover-pick">${state.cover
     ? `<img src="${esc(state.cover)}" alt="封面预览"><button class="link" type="button" data-act="drop-cover">移除</button>`
-    : `<button class="btn sm" type="button" data-act="pick-cover">${icon('image')}选择图片</button>`}<input type="file" accept="image/png,image/jpeg,image/webp" hidden data-cover-input></div>`;
+    : `<button class="btn sm" type="button" data-act="pick-cover">${icon('image')}选择图片</button>`}<input type="file" accept="${COVER_TYPES.join(',')}" hidden data-cover-input></div>`;
+  function takeCover(file) {
+    if (!COVER_TYPES.includes(file.type)) return toast(`「${file.name}」不是 PNG / JPEG / WebP 图片`);
+    if (file.size > platform.site.limits.coverBytes) return toast(`封面不能超过 ${formatBytes(platform.site.limits.coverBytes)}`);
+    const reader = new FileReader();
+    reader.onload = () => {
+      const pick = active && $('.cover-pick', root);
+      if (!pick) return;
+      state.cover = reader.result;
+      pick.closest('details')?.setAttribute('open', '');
+      pick.outerHTML = coverPick();
+      $('.cover-pick button', root).focus();
+    };
+    reader.readAsDataURL(file);
+  }
 
   function stepThree() {
     if (!state.confirmed) return '<p class="step-placeholder">确认试加载后填写。</p>';
     const cover = `<div class="field"><span class="field-label">封面图片</span>${coverPick()}
-      <p class="field-hint">PNG / JPEG / WebP，不超过 ${formatBytes(platform.site.limits.coverBytes)}。<span>${platform.site.capture ? '不上传时使用平台自动截图。' : '不上传时显示文字封面。'}</span></p></div>`;
+      <p class="field-hint">PNG / JPEG / WebP，不超过 ${formatBytes(platform.site.limits.coverBytes)}。<span>${platform.site.capture ? '不上传时使用平台自动截图。' : '不上传时显示文字封面。'}</span><span class="drop-idle">也可以把图片拖到页面上或直接粘贴截图。</span></p></div>`;
+    const last = recallInTab('last-work');
     return `<form class="step-body submit-form" novalidate>
+      ${last ? `<div class="notice reuse-last" data-reuse-last>${icon('reload')}<p><span>上次填写：</span><b data-i18n-ignore>${esc([last.modelName, last.effort, last.harnessName].filter(Boolean).join(' · '))}</b></p><button class="btn sm" type="button" data-act="reuse-last">沿用上次的生成信息</button></div>` : ''}
       ${workFieldsHtml(ctx, task, null, { extra: cover })}
-      <label class="confirm"><input type="checkbox" name="attest" required><span>作品由所选模型按本题提示词生成，人工介入如实填写；我有权提交，并同意 <a href="#/terms" target="_blank" rel="noopener">《使用条款》</a> 与 <a href="#/privacy" target="_blank" rel="noopener">《隐私政策》</a>。</span></label>
+      <label class="confirm" data-attest><input type="checkbox" name="attest" required><span>作品由所选模型按本题提示词生成，人工介入如实填写；我有权提交，并同意 <a href="#/terms" target="_blank" rel="noopener">《使用条款》</a> 与 <a href="#/privacy" target="_blank" rel="noopener">《隐私政策》</a>。</span></label>
       <p class="form-error" role="alert"></p>
       <div class="form-actions"><button class="btn primary" type="submit">${icon('upload')}<span data-submit-label>${options.submitLabel ?? '提交作品'}</span></button><span class="fine">${options.submitNote ?? '核验前可在个人中心修改信息。'}</span></div>
+      ${DRAFT_NOTE}
     </form>`;
+  }
+  function reuseLast() {
+    const form = $('.submit-form', root), last = recallInTab('last-work');
+    for (const name of REUSED) {
+      const input = form.elements[name];
+      if (!input || !last[name]) continue;
+      input.value = last[name];
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    $('[data-reuse-last]', root).remove();
+    form.elements.modelName.closest('.field').scrollIntoView({ block: 'nearest' });
   }
 
   function done() {
@@ -327,14 +395,15 @@ export function uploadFlow(root, ctx, options) {
     const reason = stage.rejected && w.moderation?.reason ? `<p class="result-reason">${icon('alert')}<span><span>原因：</span><span data-i18n-ignore>${esc(w.moderation.reason)}</span></span></p>` : '';
     const actions = stage.rejected
       ? `<a class="btn primary" href="#/me/works">去我的作品处理${icon('right')}</a><button class="btn" data-act="another">重新上传</button>`
-      : stage.live
-        ? `<a class="btn primary" href="#/${esc(w.task)}/${esc(w.id)}">在展厅中查看${icon('right')}</a><a class="btn" href="#/me/works">我的作品</a><button class="btn" data-act="another">再上传一件</button>`
-        : `<a class="btn primary" href="${esc(w.scene)}" target="_blank" rel="noopener">预览作品${icon('arrow')}</a><a class="btn" href="#/me/works">我的作品</a><button class="btn" data-act="another">再上传一件</button>`;
+      : `${stage.live ? `<a class="btn primary" href="#/${esc(w.task)}/${esc(w.id)}">在展厅中查看${icon('right')}</a>`
+        : `<a class="btn primary" href="${esc(w.scene)}" target="_blank" rel="noopener">预览作品${icon('arrow')}</a>`}<button class="btn" data-act="another">再上传一件</button>`;
+    const next = [['返回题目', ctx.taskHref(task)], ...(votedTask(task) ? [['去盲评这道题', `#/arena/${esc(task.id)}`]] : []), ...(stage.rejected ? [] : [['我的作品', '#/me/works']])];
     return `<section class="submit-done">
       <p class="kicker"><span class="num">已提交</span><span>${stage.kicker}</span></p>
       <h2>${esc(stage.title)}</h2><p>${stage.text}</p>${reason}
       ${stage.rejected ? '' : stageTrack(workStages(), stage.current, { row: true })}
       <div class="actions">${actions}</div>
+      <p class="submit-next">${next.map(([text, href]) => `<a class="text-link" href="${href}">${text}${icon('right')}</a>`).join('')}</p>
     </section>`;
   }
 
@@ -343,8 +412,13 @@ export function uploadFlow(root, ctx, options) {
     ${body}
   </section>`;
 
+  // What the drawn page depends on; an account event that leaves it alone redraws nothing, so neither the
+  // caret nor the running trial is disturbed.
+  let drawn = '';
+  const viewKey = () => JSON.stringify([platform.user?.id ?? null, needsEmail(), pendingFull(), pendingLimit(), isStaff(), Boolean(state.result)]);
   function draw() {
     if (!active || suspended) return;
+    drawn = viewKey();
     const limits = platform.site.limits;
     const page = options.page?.(Boolean(state.result)) ?? { title: '上传作品', section: 'questions', heading: state.result ? '作品已提交' : '带来你的答案',
       description: task.title, descriptionOriginal: true,
@@ -356,8 +430,8 @@ export function uploadFlow(root, ctx, options) {
         const text = `<span>0${i + 1}</span>${label}`;
         // The lead step stays reachable from the sidebar until the result is in.
         const link = i === 0 && options.lead?.act && !state.result;
-        return `<li${i === current + offset ? ' aria-current="step"' : ''}${!state.result && i < current + offset ? ' class="is-done"' : ''}>${link ? `<button type="button" data-act="${options.lead.act}">${text}</button>` : text}</li>`;
-      }).join('')}</ol>` })}
+        return `<li${i === current + offset ? ' aria-current="step"' : ''}${state.result || i < current + offset ? ' class="is-done"' : ''}>${link ? `<button type="button" data-act="${options.lead.act}">${text}</button>` : text}</li>`;
+      }).join('')}</ol>${state.result ? '' : DRAFT_NOTE}` })}
       <section class="block wrap${state.result ? '' : ' submit-layout'}">
         <div class="submit-main">${state.result ? done() : [
           options.lead?.html() ?? '',
@@ -378,6 +452,15 @@ export function uploadFlow(root, ctx, options) {
     fitTrial();
     restoreFields();
     bindUsage();
+    showDraftNote(root, Boolean(snapshot()));
+  }
+  // Moves on to a step: its heading takes the focus, so the next Tab and a screen reader start there.
+  function goTo(n) {
+    const head = $(`[data-step="${n}"] h2`, root);
+    if (!head) return;
+    head.tabIndex = -1;
+    head.focus({ preventScroll: true });
+    head.closest('.step').scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'start' });
   }
 
   // The info form is rebuilt whenever its step locks or the page redraws; keep what was typed.
@@ -397,6 +480,8 @@ export function uploadFlow(root, ctx, options) {
       else el.value = saved.value;
     }
     onWorkFieldChange(form, form.elements.modelName);
+    $$('[data-limit]', form).forEach(syncCount);
+    if (form.elements.modelName.value) $('[data-reuse-last]', form)?.remove();
     if (form.elements.summary?.value || form.elements.note?.value) $('.more-fields', form)?.setAttribute('open', '');
   }
   // Administrators record the work's usage with the upload; it is saved once the work exists. The block
@@ -411,7 +496,7 @@ export function uploadFlow(root, ctx, options) {
       void metricsInfo().then((info) => { usageSupported = info.supported; if (active && info.supported) bindUsage(); });
     }
     if (!usageSupported) return;
-    $('label.confirm', form).insertAdjacentHTML('beforebegin', usageEntryHtml());
+    $('[data-attest]', form).insertAdjacentHTML('beforebegin', usageEntryHtml({ fold: true }));
     const block = $('[data-usage-entry]', form);
     usageEntry = block ? bindUsageEntry(block, { draft: state.usage, modelOf: () => {
       const name = form.elements.modelName?.value.trim() ?? '';
@@ -445,7 +530,9 @@ export function uploadFlow(root, ctx, options) {
   function drawTrial() {
     const list = $('[data-trial-checks]', root);
     if (!list) return;
+    const opened = $('details', list)?.open;
     list.innerHTML = trialChecks();
+    if (opened) $('details', list)?.setAttribute('open', '');
     const box = $('[data-confirm]', root);
     if (box) {
       box.disabled = !confirmable();
@@ -475,25 +562,32 @@ export function uploadFlow(root, ctx, options) {
   };
   addEventListener('message', onMessage);
 
+  // A refused file or a stopped upload leaves the author back at the place to choose another.
+  function refuse(message) {
+    state.error = message;
+    draw();
+    $('[data-drop], [data-text-input]', root)?.focus({ preventScroll: true });
+    $('.upload-error', root)?.scrollIntoView({ block: 'nearest' });
+  }
   function pickFiles(fileList) {
     if (!fileList?.length) return;
     if (fileList.length > 1) {
-      state.error = state.template === 'audio' ? '音乐作品必须只上传一个 .mp3 文件，请勿同时选择或拖入多个文件'
+      return refuse(state.template === 'audio' ? '音乐作品必须只上传一个 .mp3 文件，请勿同时选择或拖入多个文件'
         : state.template === 'pdf' ? 'PDF 题目只接受单个 .pdf 文件，请勿同时选择或拖入多个文件'
-          : '每次只能上传一个文件';
-      return draw();
+          : '每次只能上传一个文件');
     }
-    if (state.template === 'pdf' && /\.html?$/i.test(fileList[0].name)) {
-      state.error = 'PDF 题目不接受 HTML 文件，请上传单个 .pdf 文件';
-      return draw();
-    }
+    if (state.template === 'pdf' && /\.html?$/i.test(fileList[0].name)) return refuse('PDF 题目不接受 HTML 文件，请上传单个 .pdf 文件');
+    if (state.template === 'static' && /\.(zip|rar|7z|tar|gz)$/i.test(fileList[0].name)) return refuse('不接受压缩包，请把脚本、样式和图片都写进一个 .html 文件');
     return upload(fileList[0]);
   }
 
   function upload(file) {
     if (!file || state.uploading) return;
-    if (file.size > maxBytes()) { state.error = `文件超过 ${formatBytes(maxBytes())} 上限`; return draw(); }
-    if (!FILES[state.template].pattern.test(file.name)) { state.error = FILES[state.template].error; return draw(); }
+    state.file = null;
+    if (!FILES[state.template].pattern.test(file.name)) return refuse(FILES[state.template].error);
+    if (!file.size) return refuse('这个文件是空的，请检查后重新选择');
+    if (file.size > maxBytes()) return refuse(`文件超过 ${formatBytes(maxBytes())} 上限`);
+    state.file = file;
     draftRead++;
     Object.assign(state, { uploading: true, progress: 0, loaded: 0, total: file.size, error: '', notice: null });
     draw();
@@ -506,6 +600,7 @@ export function uploadFlow(root, ctx, options) {
       const bar = $('[data-upload-progress] .progress i', root);
       if (!bar) return;
       bar.style.width = `${Math.round(state.progress * 100)}%`;
+      bar.parentElement.setAttribute('aria-valuenow', Math.round(state.progress * 100));
       $('[data-progress-label]', root).textContent = progressLabel();
       $('[data-progress-bytes]', root).textContent = progressBytes();
     };
@@ -518,25 +613,41 @@ export function uploadFlow(root, ctx, options) {
         state.draft = resolveApiMedia(data.draft, 'draft');
         state.draftTemplate = state.template;
         state.resumable = null;
+        state.file = null;
         startTrial();
-      } else {
-        state.error = data.error ?? `上传失败（${xhr.status}）`;
+        draw();
+        goTo(2);
+        return;
       }
-      draw();
+      // The file itself was refused: sending it again would not help.
+      if (xhr.status >= 400 && xhr.status < 500 && ![401, 408, 429].includes(xhr.status)) state.file = null;
+      refuse(data.error ?? `上传失败（${xhr.status}）`);
+      // An expired session shows itself on the next read through api(), which asks to sign in again.
+      if (xhr.status === 401) void findDraft();
     };
     xhr.onerror = () => {
-      Object.assign(state, { uploading: false, xhr: null, error: '网络连接失败，请重试' });
-      draw();
+      Object.assign(state, { uploading: false, xhr: null });
+      refuse('网络连接失败，请重试');
     };
     xhr.onabort = () => {
-      Object.assign(state, { uploading: false, xhr: null, error: '' });
-      if (active) draw();
+      Object.assign(state, { uploading: false, xhr: null, file: null });
+      if (active) refuse('');
     };
     xhr.send(file);
   }
 
   function sendText() {
     if (textReady()) upload(new File([state.text], `粘贴文本.${state.textFormat}`, { type: 'text/plain' }));
+  }
+  const sendCode = (code) => upload(new File([code], 'pasted.html', { type: 'text/html' }));
+  async function pasteCode() {
+    let text = '';
+    try { text = await navigator.clipboard.readText(); }
+    catch { return toast(matchMedia('(pointer: coarse)').matches ? '浏览器没有允许读取剪贴板' : '浏览器没有允许读取剪贴板，请直接在页面上按 Ctrl+V 或 ⌘V'); }
+    if (!active || state.draft || state.uploading) return;
+    const code = pageCode(text);
+    if (code) sendCode(code);
+    else refuse('剪贴板里不是完整的 HTML 页面，代码应以 <!DOCTYPE html> 开头');
   }
 
   function discard() {
@@ -545,13 +656,16 @@ export function uploadFlow(root, ctx, options) {
 
   // keepFields: picking another file for the same result keeps what was filled in about it.
   function restart({ keepFields = false } = {}) {
+    if (!keepFields) draft.clear();
     discard();
     clearTimeout(state.timer);
     stopFollow();
     if (keepFields) saveFields();
-    Object.assign(state, { draft: null, error: '', trial: freshTrial(), confirmed: false, cover: null, work: null, result: null, polls: 0, notice: null,
-      ...(keepFields ? {} : { fields: null, text: '' }) });
+    Object.assign(state, { draft: null, error: '', trial: freshTrial(), confirmed: false, cover: null, work: null, result: null, polls: 0, notice: null, file: null, restored: false,
+      ...(keepFields ? {} : { fields: null, text: '', usage: {} }) });
     draw();
+    goTo(1);
+    if (state.text) $('[data-text-input]', root)?.focus({ preventScroll: true });
   }
 
   function setConfirmed(confirmed) {
@@ -571,7 +685,7 @@ export function uploadFlow(root, ctx, options) {
       else li.removeAttribute('aria-current');
       li.classList.toggle('is-done', i < current);
     });
-    if (confirmed) $('[data-step="3"]', root).scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (confirmed) goTo(3);
   }
 
   function trialSummary() {
@@ -637,14 +751,18 @@ export function uploadFlow(root, ctx, options) {
 
   async function submit(form) {
     if (state.submitting || state.result) return;
-    const owner = accountVersion();
     const error = $('.form-error:not(.field-error)', form);
     error.textContent = '';
-    const { body, error: problem } = readWorkFields(form, task);
-    if (!body) return void (error.textContent = problem);
-    if (!form.attest.checked) return void (error.textContent = '请勾选确认生成信息真实');
+    const { body, problems } = checkWorkFields(form, task);
+    if (!form.attest.checked) problems.push({ name: 'attest', message: '请勾选确认生成信息真实', label: '确认声明' });
+    if (showProblems(form, problems, error)) return;
     const measured = usageEntry?.read() ?? { usage: null };
     if (measured.error) return void (error.textContent = measured.error);
+    state.submitting = true;
+    try {
+      if (!(await requireUser('登录后提交，已填写的内容会保留')) || !active || !form.isConnected) return;
+    } finally { state.submitting = false; }
+    const owner = accountVersion();
     const button = $('[type="submit"]', form);
     const label = $('[data-submit-label]', form);
     const idle = label.textContent;
@@ -664,7 +782,9 @@ export function uploadFlow(root, ctx, options) {
         }
         if (!active || owner !== accountVersion()) return;
       }
-      Object.assign(state, { result, work: result.work, resultOwner: owner, polls: 0, fields: null, usage: {} });
+      keepInTab('last-work', Object.fromEntries(REUSED.map((name) => [name, form.elements[name]?.value ?? ''])));
+      draft.clear();
+      Object.assign(state, { result, work: result.work, resultOwner: owner, polls: 0, fields: null, text: '', usage: {} });
       clearTimeout(state.timer);
       if (!options.submit) toast(['pending', 'review'].includes(result.work.moderation?.status) ? '作品已提交，正在内容审核' : '作品已提交');
       await refreshPlatform('upload');
@@ -673,10 +793,11 @@ export function uploadFlow(root, ctx, options) {
       scrollTo({ top: 0 });
       follow();
     } catch (e) {
-      if (!active || owner !== accountVersion()) return;
-      error.textContent = e.message;
+      if (!active) return;
+      // After an expired session the form waits, filled in, for its author to sign in again.
       button.disabled = false;
       label.textContent = idle;
+      if (owner === accountVersion()) error.textContent = e.message;
     } finally {
       if (main) main.inert = false;
       state.submitting = false;
@@ -691,9 +812,9 @@ export function uploadFlow(root, ctx, options) {
     if (!platform.user || state.draft || state.uploading || state.result) return;
     const run = ++draftRead;
     try {
-      const { draft } = await api(`drafts?task=${encodeURIComponent(draftTask)}`);
+      const { draft: staged } = await api(`drafts?task=${encodeURIComponent(draftTask)}`);
       if (!active || run !== draftRead || state.draft || state.uploading || state.result) return;
-      const next = draft && templates.includes(draftFormat(draft)) ? draft : null;
+      const next = staged && templates.includes(draftFormat(staged)) ? staged : null;
       if (next || state.resumable) { state.resumable = next; draw(); }
     } catch { /* an older API has no draft lookup */ }
   }
@@ -732,6 +853,7 @@ export function uploadFlow(root, ctx, options) {
       if (format) {
         state.textFormat = format.dataset.textFormat;
         $$('[data-text-format]', root).forEach((b) => b.setAttribute('aria-pressed', String(b === format)));
+        draft.save();
         return;
       }
       const act = e.target.closest('[data-act]')?.dataset.act;
@@ -742,6 +864,7 @@ export function uploadFlow(root, ctx, options) {
         Object.assign(state, { draft: resolveApiMedia(state.resumable, 'draft'), template: format, draftTemplate: format, resumable: null, error: '', notice: null });
         startTrial();
         draw();
+        goTo(2);
       } else if (act === 'drop-draft') {
         draftRead++;
         api(`drafts/${state.resumable.id}`, { method: 'DELETE' }).catch(() => {});
@@ -754,6 +877,10 @@ export function uploadFlow(root, ctx, options) {
       else if (act === 'pick-cover') $('[data-cover-input]', root).click();
       else if (act === 'pick-text-file') $('[data-text-drop] input[type="file"]', root).click();
       else if (act === 'send-text') sendText();
+      else if (act === 'paste-code') void pasteCode();
+      else if (act === 'retry') void requireUser('登录后重新上传，文件不用再选').then((user) => { if (user && active) upload(state.file); });
+      else if (act === 'reuse-last') reuseLast();
+      else if (act === 'forget-draft') void forgetDraft();
       else if (act === 'drop-cover') { state.cover = null; $('.cover-pick', root).outerHTML = coverPick(); }
       else if (act) options.onAct?.(act);
     };
@@ -761,9 +888,14 @@ export function uploadFlow(root, ctx, options) {
       const drop = e.target.closest?.('[data-drop]');
       if (drop && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); drop.click(); }
       if (e.target.matches('[data-text-input]') && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendText(); }
+      nextFieldOnEnter(e);
     };
     // Typing in the text box updates its count and button without redrawing the box.
     root.oninput = (e) => {
+      draft.save();
+      const form = e.target.closest('.submit-form');
+      // Any edit answers a refusal by the server; the problems found here clear themselves (work-fields.js).
+      if (form && !$('.has-problem', form)) $('.form-error:not(.field-error)', form).textContent = '';
       if (!e.target.matches('[data-text-input]')) return;
       state.text = e.target.value;
       const count = $('[data-text-count]', root);
@@ -772,6 +904,7 @@ export function uploadFlow(root, ctx, options) {
       $('[data-act="send-text"]', root).disabled = !textReady();
     };
     root.onchange = (e) => {
+      draft.save();
       if (e.target.matches('[data-template]')) {
         state.template = e.target.value;
         state.error = '';
@@ -786,12 +919,8 @@ export function uploadFlow(root, ctx, options) {
       const form = e.target.closest('.submit-form');
       if (form) onWorkFieldChange(form, e.target);
       if (e.target.matches('[data-cover-input]')) {
-        const file = e.target.files[0];
-        if (!file) return;
-        if (file.size > platform.site.limits.coverBytes) return toast(`封面不能超过 ${formatBytes(platform.site.limits.coverBytes)}`);
-        const reader = new FileReader();
-        reader.onload = () => { if (active) { state.cover = reader.result; $('.cover-pick', root).outerHTML = coverPick(); } };
-        reader.readAsDataURL(file);
+        const [file] = e.target.files;
+        if (file) takeCover(file);
       }
     };
     root.onsubmit = (e) => {
@@ -801,17 +930,56 @@ export function uploadFlow(root, ctx, options) {
     };
   }
   bind();
+  async function forgetDraft() {
+    if (!(await confirmDialog({ title: '清空已填写的内容？', message: '这道题里填过的原文和作品信息会清空，不能恢复。', confirm: '清空重写', danger: true })) || !active) return;
+    draft.clear();
+    Object.assign(state, { restored: false, fields: null, text: '', usage: {} });
+    draw();
+  }
+
+  // Files may be dropped or pasted anywhere on the page: the work while one is wanted, then its cover. Any
+  // other file is refused here, or the browser would open it in place of the page.
+  const onScreen = () => active && !suspended && !state.submitting && !state.result && !document.querySelector('dialog[open]');
+  const wanted = () => (onScreen() && !state.draft && !state.uploading ? $('[data-drop], [data-text-drop]', root) : null);
   const onDrag = (e) => {
-    const drop = e.target.closest?.('[data-drop], [data-text-drop]');
     // Dragging selected text into the text box stays an ordinary edit.
-    if (!drop || drop.matches('[data-text-drop]') && !e.dataTransfer?.types.includes('Files')) return;
+    if (!active || suspended || ![...(e.dataTransfer?.types ?? [])].includes('Files')) return;
+    const drop = wanted();
+    if (e.type === 'dragleave') { if (!e.relatedTarget) drop?.classList.remove('is-over'); return; }
     e.preventDefault();
-    drop.classList.toggle('is-over', e.type === 'dragover');
-    if (e.type === 'drop') pickFiles(e.dataTransfer.files);
+    drop?.classList.toggle('is-over', e.type === 'dragover');
+    if (e.type === 'dragover') { if (!drop && !state.confirmed) e.dataTransfer.dropEffect = 'none'; return; }
+    if (drop) pickFiles(e.dataTransfer.files);
+    else if (onScreen() && state.confirmed) takeCover(e.dataTransfer.files[0]);
   };
-  for (const type of ['dragover', 'dragleave', 'drop']) root.addEventListener(type, onDrag);
+  const onPaste = (e) => {
+    const { files = [], types = [] } = e.clipboardData ?? {};
+    if (!onScreen()) return;
+    const typing = e.target.closest?.('input, textarea');
+    // Text copied from an office program brings a picture of itself along; the text is what is meant.
+    if (files.length && ![...types].includes('text/plain')) {
+      if (wanted()) { e.preventDefault(); pickFiles(files); }
+      else if (state.confirmed) { e.preventDefault(); takeCover(files[0]); }
+    } else if (!typing && state.template === 'static' && wanted()) {
+      const code = pageCode(e.clipboardData?.getData('text/plain') ?? '');
+      if (code) { e.preventDefault(); sendCode(code); }
+    }
+  };
+  // A link would end an upload that is still running, so it asks first.
+  const onLeave = (e) => {
+    const link = state.uploading && active && !e.metaKey && !e.ctrlKey ? e.target.closest?.('a[href^="#"]:not([target])') : null;
+    if (!link) return;
+    e.preventDefault();
+    e.stopPropagation();
+    void confirmDialog({ title: '文件还在上传', message: '离开这一页会中断上传，回来后需要重新选择文件。', confirm: '中断并离开' })
+      .then((leave) => { if (leave && active) { state.xhr?.abort(); location.hash = link.getAttribute('href'); } });
+  };
+  for (const type of ['dragover', 'dragleave', 'drop']) addEventListener(type, onDrag);
+  addEventListener('paste', onPaste);
+  document.addEventListener('click', onLeave, true);
   document.addEventListener('visibilitychange', followVisibility);
 
+  loadDraft();
   draw();
   findDraft();
   return {
@@ -820,9 +988,10 @@ export function uploadFlow(root, ctx, options) {
     finished: () => Boolean(state.result),
     // What a suspended flow holds, for the page shown instead of it.
     kept: () => (state.draft && !state.result ? { file: state.draft.sourceName, confirmed: state.confirmed,
-      filled: Boolean(state.fields?.some((f) => !f.check && f.value.trim())) } : null),
+      filled: Boolean(state.fields?.some((f) => TYPED.includes(f.name) && f.value.trim())) } : null),
     suspend() {
       saveFields();
+      draft.flush();
       suspended = true;
       state.xhr?.abort();
       stopFollow();
@@ -856,9 +1025,21 @@ export function uploadFlow(root, ctx, options) {
       this.destroy();
     },
     onPlatformChange(reason) {
+      const change = draft.follow();
+      if (change === 'expired') {
+        // Everything stays on screen while the author signs in again.
+        if (!state.result && (state.draft || state.uploading || state.file || snapshot())) { void signInAgain(); return; }
+      } else if (change === 'changed') {
+        // Another account, or signed out on purpose: the earlier one's work leaves the page.
+        state.xhr?.abort();
+        clearTimeout(state.timer);
+        stopFollow();
+        Object.assign(state, { draft: null, resumable: null, file: null, error: '', trial: freshTrial(), confirmed: false, cover: null,
+          work: null, result: null, notice: null, fields: null, text: '', usage: {} });
+      }
+      if (change === 'changed' || change === 'adopted' && !snapshot()) loadDraft();
       // A submit in flight already consumed the draft; redrawing would reload its dead preview.
-      if (reason === 'upload' || state.submitting) return;
-      if (!platform.user) { restart(); return; }
+      if (change !== 'changed' && (reason === 'upload' || state.submitting || !state.result && viewKey() === drawn)) return;
       // The redraw rebuilds the form and reloads the trial frame, as resume() does.
       saveFields();
       if (state.draft && state.confirmed) state.trial.settled = true;
@@ -867,6 +1048,7 @@ export function uploadFlow(root, ctx, options) {
       findDraft();
     },
     destroy() {
+      draft.destroy();
       active = false;
       state.xhr?.abort();
       clearTimeout(state.timer);
@@ -874,7 +1056,9 @@ export function uploadFlow(root, ctx, options) {
       document.removeEventListener('visibilitychange', followVisibility);
       resizeObserver?.disconnect();
       removeEventListener('message', onMessage);
-      for (const type of ['dragover', 'dragleave', 'drop']) root.removeEventListener(type, onDrag);
+      for (const type of ['dragover', 'dragleave', 'drop']) removeEventListener(type, onDrag);
+      removeEventListener('paste', onPaste);
+      document.removeEventListener('click', onLeave, true);
       // A suspended flow no longer owns the page handlers.
       if (suspended) return;
       root.onkeydown = null;

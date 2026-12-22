@@ -384,7 +384,7 @@ test('publish.js emits templates: ["pdf"] for 静态网页 + PDF and submit.js r
     if (!fields.has(name)) fields.set(name, { value: '', innerHTML: '', textContent: '', hidden: false, focus() {} });
     return fields.get(name);
   };
-  const form = { querySelector: field, querySelectorAll: () => [] };
+  const form = { elements: {}, querySelector: field, querySelectorAll: () => [] };
   const root = {
     innerHTML: '',
     querySelector: (selector) => (selector === '.publish-form' ? form : field(selector)),
@@ -399,6 +399,8 @@ test('publish.js emits templates: ["pdf"] for 静态网页 + PDF and submit.js r
     accountVersion: () => 1,
     platform: { user: { id: 'one' } },
     can: () => true,
+    draftStore: () => ({ load: () => null, save() {}, flush() {}, clear() {}, follow: () => 'same', destroy() {} }), DRAFT_NOTE: '', showDraftNote() {}, signInAgain() {},
+    LIMIT_COUNT: '', overLimit: () => false, syncCount() {}, showProblems: (form, problems) => problems[0]?.message ?? '', nextFieldOnEnter() {}, needsEmail: () => false,
     addEventListener() {},
     removeEventListener() {},
     setPageTitle() {},

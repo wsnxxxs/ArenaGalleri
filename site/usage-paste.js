@@ -3,8 +3,9 @@
 //
 // Recognised: Claude Code's /cost summary, Codex's closing "Token usage" line and its session log
 // (token_count events), and the usage objects of the Anthropic, OpenAI (Responses and Chat
-// Completions) and Gemini APIs, alone, in an array, in JSON Lines or inside a larger response. The
-// site's own shape ({ input, cacheRead, … }, as the backfill scripts print it) is read as is.
+// Completions) and Gemini APIs, alone, in an array, in JSON Lines, inside a larger response or copied
+// with text around them, and plain words with their numbers ("input 31k, output 6.1k"). The site's own
+// shape ({ input, cacheRead, … }, as the backfill scripts print it) is read as is.
 //
 // Every result uses the site's fields: input is input that missed the cache. OpenAI and Gemini count
 // cached input inside their input totals, so the cached part is taken out; reasoning is part of
@@ -25,7 +26,7 @@ export function parseAmount(text) {
   return Number.isFinite(amount) ? amount : null;
 }
 const count = (value) => { const n = parseAmount(value); return n == null ? null : Math.round(n); };
-const whole = (n) => (Number.isFinite(n) && n >= 0 ? Math.round(n) : undefined);
+const tokens = (n) => (Number.isFinite(n) && n >= 0 ? Math.round(n) : undefined);
 const tidy = (usage) => Object.fromEntries(FIELDS.filter((key) => Number.isFinite(usage[key])).map((key) => [key, key === 'durationSec' ? usage[key] : Math.round(usage[key])]));
 const add = (sum, part) => { for (const key of FIELDS) if (Number.isFinite(part[key])) sum[key] = (sum[key] ?? 0) + part[key]; return sum; };
 
@@ -81,6 +82,36 @@ function codexLine(text) {
   return { kind: 'codex', usage: tidy(usage), parts: 1 };
 }
 
+// Words with a number beside each: "Input tokens: 31,000", "31k input + 6.1k output", "输入 3.1万，输出 6100".
+// The label that comes first in a segment names it ("cached input" is a cache read). A field named twice
+// cannot be told apart from a total, so then nothing is read.
+const LABELS = [
+  ['cacheWrite', /cache[\s_-]*(?:write|creation)|缓存(?:写入|创建)/i],
+  ['cacheRead', /(?:prompt[\s_-]*)?cache[\s_-]*(?:read|hit)|cached|缓存/i],
+  ['reasoning', /reasoning|thinking|thoughts|推理|思考/i],
+  ['input', /(?:prompt[\s_-]*)?cache[\s_-]*miss|input|prompt|输入/i],
+  ['output', /output|completion|输出/i],
+  ['requests', /requests?\b|api calls|请求(?:次数|数)?/i],
+  ['durationSec', /duration|elapsed|耗时|用时|时长/i],
+];
+const NUMBER = /(?:\d[\d,]*(?:\.\d+)?|\.\d+)\s*(?:[kmb](?![a-z])|[万亿])?/gi;
+function labelled(text) {
+  const usage = {};
+  for (const segment of text.replace(/[(（][^()（）\d]*[)）]/g, '').split(/[\n;；，、|·+()（）]|,(?!\d)/)) {
+    const [first] = LABELS.map(([key, pattern]) => ({ key, match: segment.match(pattern) })).filter((l) => l.match)
+      .sort((a, b) => a.match.index - b.match.index || b.match[0].length - a.match[0].length);
+    if (!first) continue;
+    const end = first.match.index + first.match[0].length;
+    const after = segment.slice(end).replace(/^[^\d.]*/, '');
+    const value = first.key === 'durationSec' ? parseDuration(after)
+      : count(after.match(NUMBER)?.[0] ?? segment.slice(0, first.match.index).match(NUMBER)?.at(-1) ?? 'none');
+    if (value === null) continue;
+    if (first.key in usage) return null;
+    usage[first.key] = value;
+  }
+  return ['input', 'cacheRead', 'cacheWrite', 'output'].filter((key) => key in usage).length > 1 ? { kind: 'text', usage: tidy(usage), parts: 1 } : null;
+}
+
 // ---- API usage objects (JSON) -------------------------------------------------------------
 
 const has = (o, ...keys) => o && typeof o === 'object' && keys.every((key) => Number.isFinite(o[key]));
@@ -91,48 +122,71 @@ const RECOGNISERS = [
     (o) => Object.fromEntries(FIELDS.map((key) => [key, Number.isFinite(o[key]) ? o[key] : undefined]))],
   // Codex session totals; input_tokens counts cached input too.
   ['codex', (o) => has(o, 'input_tokens', 'output_tokens') && 'cached_input_tokens' in o,
-    (o) => ({ input: whole(o.input_tokens - (o.cached_input_tokens ?? 0)), cacheRead: whole(o.cached_input_tokens), output: whole(o.output_tokens), reasoning: whole(o.reasoning_output_tokens) })],
+    (o) => ({ input: tokens(o.input_tokens - (o.cached_input_tokens ?? 0)), cacheRead: tokens(o.cached_input_tokens), output: tokens(o.output_tokens), reasoning: tokens(o.reasoning_output_tokens) })],
   // Anthropic Messages: input_tokens leaves out both cache reads and cache writes.
   ['anthropic', (o) => has(o, 'input_tokens', 'output_tokens') && ('cache_read_input_tokens' in o || 'cache_creation_input_tokens' in o || !('input_tokens_details' in o || 'total_tokens' in o)),
-    (o) => ({ input: whole(o.input_tokens), cacheRead: whole(o.cache_read_input_tokens), cacheWrite: whole(o.cache_creation_input_tokens), output: whole(o.output_tokens) })],
+    (o) => ({ input: tokens(o.input_tokens), cacheRead: tokens(o.cache_read_input_tokens), cacheWrite: tokens(o.cache_creation_input_tokens), output: tokens(o.output_tokens) })],
   // OpenAI Responses: input_tokens includes input_tokens_details.cached_tokens.
   ['openai', (o) => has(o, 'input_tokens', 'output_tokens'),
-    (o) => { const cached = o.input_tokens_details?.cached_tokens ?? 0; return { input: whole(o.input_tokens - cached), cacheRead: whole(o.input_tokens_details?.cached_tokens), output: whole(o.output_tokens), reasoning: whole(o.output_tokens_details?.reasoning_tokens) }; }],
+    (o) => { const cached = o.input_tokens_details?.cached_tokens ?? 0; return { input: tokens(o.input_tokens - cached), cacheRead: tokens(o.input_tokens_details?.cached_tokens), output: tokens(o.output_tokens), reasoning: tokens(o.output_tokens_details?.reasoning_tokens) }; }],
   // OpenAI Chat Completions: prompt_tokens includes prompt_tokens_details.cached_tokens.
   ['openai', (o) => has(o, 'prompt_tokens', 'completion_tokens'),
-    (o) => { const cached = o.prompt_tokens_details?.cached_tokens ?? 0; return { input: whole(o.prompt_tokens - cached), cacheRead: whole(o.prompt_tokens_details?.cached_tokens), output: whole(o.completion_tokens), reasoning: whole(o.completion_tokens_details?.reasoning_tokens) }; }],
+    (o) => { const cached = o.prompt_tokens_details?.cached_tokens ?? o.prompt_cache_hit_tokens ?? 0; return { input: tokens(o.prompt_tokens - cached), cacheRead: tokens(o.prompt_tokens_details?.cached_tokens ?? o.prompt_cache_hit_tokens), output: tokens(o.completion_tokens), reasoning: tokens(o.completion_tokens_details?.reasoning_tokens) }; }],
   // Gemini usageMetadata: promptTokenCount includes cached content; thoughts are billed as output.
   ['gemini', (o) => has(o, 'promptTokenCount') && ('candidatesTokenCount' in o || 'thoughtsTokenCount' in o),
     (o) => { const cached = o.cachedContentTokenCount ?? 0, thoughts = o.thoughtsTokenCount ?? 0;
-      return { input: whole(o.promptTokenCount - cached), cacheRead: whole(o.cachedContentTokenCount), output: whole((o.candidatesTokenCount ?? 0) + thoughts), reasoning: whole(o.thoughtsTokenCount) }; }],
+      return { input: tokens(o.promptTokenCount - cached), cacheRead: tokens(o.cachedContentTokenCount), output: tokens((o.candidatesTokenCount ?? 0) + thoughts), reasoning: tokens(o.thoughtsTokenCount) }; }],
 ];
 
-// Every usage object in a parsed value, outermost first; a matched object is not searched further.
-function collect(value, found = [], depth = 0) {
+// Every usage object in a parsed value, outermost first; a matched object is not searched further. id is
+// the response it belongs to: session logs and streams repeat one, with the last count being the whole.
+function collect(value, found = [], depth = 0, response = null) {
   if (depth > 8 || !value || typeof value !== 'object') return found;
-  if (Array.isArray(value)) { for (const item of value) collect(item, found, depth + 1); return found; }
+  if (Array.isArray(value)) { for (const item of value) collect(item, found, depth + 1, response); return found; }
+  const id = value.usage || value.usageMetadata ? value.id ?? value.responseId ?? response : response;
   // A Codex token_count event carries the running total and the last turn; keep only the total.
   if (value.total_token_usage && typeof value.total_token_usage === 'object') {
     found.push({ codexTotal: value.total_token_usage });
     return found;
   }
-  for (const [kind, test, read] of RECOGNISERS) if (test(value)) { found.push({ kind, usage: read(value), source: value.source }); return found; }
-  for (const child of Object.values(value)) collect(child, found, depth + 1);
+  for (const [kind, test, read] of RECOGNISERS) if (test(value)) { found.push({ kind, usage: read(value), source: value.source, id }); return found; }
+  for (const child of Object.values(value)) collect(child, found, depth + 1, id);
   return found;
 }
 
-function parseJson(text) {
-  const trimmed = text.trim();
-  if (!/^[[{]/.test(trimmed)) return null;
-  try { return [JSON.parse(trimmed)]; } catch { /* JSON Lines below */ }
-  const lines = trimmed.split(/\r?\n/).filter((line) => line.trim());
-  const values = [];
-  for (const line of lines) { try { values.push(JSON.parse(line)); } catch { /* skip a broken line */ } }
-  return values.length ? values : null;
+// Three ways to find JSON in what was pasted: all of it, one value a line, or objects with text around them.
+// Each gives { values, skipped }: skipped counts lines that look like JSON but cannot be read.
+const parsed = (text) => { try { return JSON.parse(text); } catch { return undefined; } };
+const whole = (text) => ({ values: [parsed(text)].filter((value) => value !== undefined), skipped: 0 });
+function byLine(text) {
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter((line) => /^[[{]/.test(line));
+  const values = lines.map(parsed).filter((value) => value !== undefined);
+  return { values, skipped: lines.length - values.length };
 }
+function embedded(text) {
+  const values = [];
+  let open = 0; // unclosed braces: each costs a scan to the end, so a truncated file gives up early
+  for (let i = text.indexOf('{'); i >= 0 && open < 50; i = text.indexOf('{', i + 1)) {
+    let depth = 0, quoted = false, j = i;
+    for (; j < text.length; j++) {
+      const char = text[j];
+      if (quoted) { if (char === '\\') j++; else if (char === '"') quoted = false; }
+      else if (char === '"') quoted = true;
+      else if (char === '{') depth++;
+      else if (char === '}' && --depth === 0) break;
+    }
+    if (depth) { open++; continue; }
+    const value = parsed(text.slice(i, j + 1).replace(/,(\s*[}\]])/g, '$1'));
+    if (value !== undefined) { values.push(value); i = j; }
+  }
+  return { values, skipped: 0 };
+}
+// The events of a streamed answer: only their last part holds the full count, so they are not added up.
+const streamed = (text) => /^\s*data:|"type"\s*:\s*"message_(?:start|delta)"/m.test(text);
 
 function fromJson(values) {
-  const found = values.flatMap((value) => collect(value));
+  const all = values.flatMap((value) => collect(value));
+  const found = all.filter((item, i) => !item.id || !all.slice(i + 1).some((later) => later.id === item.id));
   if (!found.length) return null;
   // A Codex log repeats a running total: the last one is the session. A request is a step up in
   // total_tokens, as scripts/codex-log-usage.mjs counts it. A counter that goes down was reset, and its
@@ -160,17 +214,36 @@ function fromJson(values) {
   return { kind: kinds.size === 1 ? [...kinds][0] : 'mixed', usage, parts: found.length };
 }
 
-export const KINDS = { 'claude-code': 'Claude Code 会话统计', codex: 'Codex 会话统计', anthropic: 'Anthropic usage', openai: 'OpenAI usage', gemini: 'Gemini usageMetadata', site: '用量记录', mixed: '多段 usage' };
+export const KINDS = { 'claude-code': 'Claude Code 会话统计', codex: 'Codex 会话统计', anthropic: 'Anthropic usage', openai: 'OpenAI usage', gemini: 'Gemini usageMetadata', site: '用量记录', mixed: '多段 usage', text: '带标签的数字' };
 
-// The numbers in a pasted record: { kind, usage, parts, shown?, reset? } or null when nothing is
-// recognised. parts counts the model lines or responses that were added together; shown is a tool's own
-// total cost; reset marks a Codex log whose counters went down, which gives no numbers.
+// The text of a copied code block, without its fence.
+const unfenced = (text) => text.trim().replace(/^```\w*\n([\s\S]*?)\n?```$/, '$1').trim();
+
+// The numbers in a pasted record: { kind, usage, parts, skipped?, shown?, reset? } or null when nothing is
+// recognised. parts counts the model lines or responses that were added together; skipped, the lines that
+// could not be read; shown is a tool's own total cost; reset marks a Codex log whose counters went down,
+// which gives no numbers.
 export function recognize(text) {
-  const raw = String(text ?? '');
-  if (!raw.trim()) return null;
-  const json = parseJson(raw);
-  const result = (json && fromJson(json)) ?? codexLine(raw) ?? claudeCode(raw);
-  return result && (result.reset || Object.keys(result.usage).length) ? result : null;
+  const raw = unfenced(String(text ?? ''));
+  if (!raw || streamed(raw)) return null;
+  const useful = (result) => (result && (result.reset || Object.keys(result.usage).length) ? result : null);
+  for (const read of raw.includes('{') ? [whole, byLine, embedded] : []) {
+    const { values, skipped } = read(raw);
+    const result = useful(fromJson(values));
+    if (result) return skipped ? { ...result, skipped } : result;
+  }
+  return useful(codexLine(raw) ?? claudeCode(raw) ?? (raw.includes('{') ? null : labelled(raw)));
+}
+
+// Why nothing was recognised, said beside the pasted text.
+export function problemOf(text) {
+  const raw = unfenced(String(text ?? ''));
+  if (streamed(raw)) return '这是流式响应的逐条记录，请只粘贴最后完整的 usage 部分';
+  if (raw.includes('{')) {
+    return [whole, byLine, embedded].some((read) => read(raw).values.length) ? 'JSON 里没有找到 usage 数据' : '这段 JSON 不完整，请从第一个 { 复制到最后一个 }';
+  }
+  if (/[$¥]\s*\d/.test(raw)) return '只找到了金额，没有找到 token 数';
+  return '没有识别出用量，可以直接在下面填写';
 }
 
 // Numbers that look mistyped. Shown in red beside the field; saving is never blocked by them.

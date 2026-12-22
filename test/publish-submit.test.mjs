@@ -6,6 +6,7 @@ globalThis.window = { addEventListener() {} };
 globalThis.addEventListener = () => {};
 globalThis.removeEventListener = () => {};
 globalThis.history = { state: {} };
+globalThis.matchMedia = () => ({ matches: false });
 globalThis.SAME_PROMPT_CONFIG = { apiBaseUrl: 'https://backend.test/api/' };
 const { platform } = await import('../site/platform.js');
 const { mount } = await import('../site/publish.js');
@@ -22,10 +23,11 @@ async function withForm(values, run, delayResponse = null) {
   const fields = new Map();
   const field = selector => { if (!fields.has(selector)) fields.set(selector, { innerHTML: '', value: '', focus() {} }); return fields.get(selector); };
   const form = {
+    elements: {},
     querySelector: selector => selector === '.form-error' ? error : selector === '[data-domain-count]' ? null : field(selector),
     querySelectorAll: selector => selector === 'button[type="submit"]' ? buttons : [],
   };
-  const root = { innerHTML: '', querySelector: selector => selector === '.publish-form' ? form : field(selector) };
+  const root = { innerHTML: '', querySelector: selector => selector === '.publish-form' ? form : field(selector), querySelectorAll: () => [] };
   globalThis.FormData = class {
     constructor(node) { assert.equal(node, form); }
     get(name) { const value = values[name]; return Array.isArray(value) ? value[0] ?? null : value ?? null; }
@@ -55,7 +57,7 @@ for (const mode of ['plain', 'sample']) {
   test(`${mode} question submission reaches form validation`, async () => {
     await withForm({ title: '' }, async ({ submit, error, calls }) => {
       await submit(mode);
-      assert.equal(error.textContent, '请填写题目标题');
+      assert.match(error.innerHTML, /还有 5 项需要填写/, 'every missing field is named at once');
       assert.equal(calls.length, 0, 'invalid forms must not be sent');
     });
   });
@@ -109,7 +111,7 @@ test('a new sample offers only drafts in an accepted format, including older dra
     for (const [sourceName, template, accepted] of [['old.html', 'static', false], ['old.HTML', null, false], ['old.MD', null, true]]) {
       const draft = { id: 'old', sourceName, template, files: 1, bytes: 42, expiresAt: '2027-01-01T00:00:00Z', checks: [], preview: '/draft-preview/' };
       globalThis.fetch = async () => Response.json({ draft });
-      const root = Object.assign(new EventTarget(), { innerHTML: '', querySelector: () => null });
+      const root = Object.assign(new EventTarget(), { innerHTML: '', querySelector: () => null, querySelectorAll: () => [] });
       const flow = uploadFlow(root, ctx, { task });
       try {
         await settle();

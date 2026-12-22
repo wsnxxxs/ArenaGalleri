@@ -3315,7 +3315,8 @@ onPlatformChange((reason) => {
   mergePlatform();
   if (page?.task && !DATA.tasks.includes(page.task)) { void route({ keepScroll: true }); return; }
   const activeRoute = location.hash.replace(/^#\/?/, '').split('/')[0];
-  if (reason === 'identity' && ['new', 'submit', 'me', 'review'].includes(activeRoute)) { void route({ keepScroll: true }); return; }
+  // The question and upload forms follow the account themselves, so that what is typed stays (drafts.js).
+  if (reason === 'identity' && ['me', 'review'].includes(activeRoute)) { void route({ keepScroll: true }); return; }
   if (sessionOnly && !page?.awaitingSession && !page?.home && !page?.fullscreen) return;
   if (reason === 'activity' && ['new', 'submit'].includes(location.hash.replace(/^#\/?/, '').split('/')[0]) && !page?.awaitingActivity) return;
   if (page?.onPlatformChange) return page.onPlatformChange(reason);

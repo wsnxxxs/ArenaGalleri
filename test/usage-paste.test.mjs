@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseAmount, parseDuration, recognize, warnings } from '../site/usage-paste.js';
+import { parseAmount, parseDuration, problemOf, recognize, warnings } from '../site/usage-paste.js';
 
 // Every sample below is made up in the shape of the tool's output; none is a real measurement.
 
@@ -92,4 +92,36 @@ test('suspicious numbers are flagged without being refused', () => {
   assert.deepEqual(warnings({ output: 1_000, reasoning: 2_000 }).map((w) => w.field), ['reasoning']);
   assert.deepEqual(warnings({ durationSec: 3 * 86_400 }).map((w) => w.field), ['durationSec']);
   assert.deepEqual(warnings({ input: 31_000, cacheRead: 1_600_000, output: 61_000, reasoning: 23_000, requests: 41, durationSec: 980 }), []);
+});
+
+test('figures with names are read from plain text in either language', () => {
+  const zh = recognize('输入：3.1万，缓存读取 162万，输出 6.1万（其中推理 2.3万），请求 41 次，耗时 16 分 20 秒');
+  assert.deepEqual([zh.kind, zh.usage], ['text', { input: 31_000, cacheRead: 1_620_000, output: 61_000, reasoning: 23_000, requests: 41, durationSec: 980 }]);
+  const en = recognize('Input tokens: 31,000\nCached input: 1,620,000\nOutput tokens (incl. reasoning): 61,000\nRequests: 41');
+  assert.deepEqual(en.usage, { input: 31_000, cacheRead: 1_620_000, output: 61_000, requests: 41 });
+  assert.equal(recognize('please input your prompt'), null);
+});
+
+test('a usage object is found inside a fence, a response dump or a cut-out piece', () => {
+  const usage = '"usage": {"input_tokens": 1200, "output_tokens": 300}';
+  for (const text of [`\`\`\`json\n{${usage}}\n\`\`\``, `HTTP/2 200\ncontent-type: json\n\n{"id":"msg_1",${usage}}`, `here it is:\n${usage},`]) {
+    const { input, output } = recognize(text).usage;
+    assert.deepEqual([input, output], [1200, 300], text);
+  }
+});
+
+test('repeated log lines of one response count once, by their last state', () => {
+  const line = (id, output) => JSON.stringify({ type: 'assistant', message: { id, usage: { input_tokens: 5, cache_read_input_tokens: 0, output_tokens: output } } });
+  const { usage } = recognize([line('m1', 1), line('m1', 90), line('m2', 10)].join('\n'));
+  assert.deepEqual([usage.input, usage.output], [10, 100]);
+});
+
+test('text that cannot be read says what is wrong with it', () => {
+  const stream = 'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":25,"output_tokens":1}}}\n\ndata: {"type":"message_delta","usage":{"output_tokens":15}}';
+  assert.equal(recognize(stream), null, 'partial counts are not added up');
+  assert.match(problemOf(stream), /流式响应/);
+  assert.match(problemOf('{"usage": {"input_tokens": 31000, "output_tokens": 500'), /不完整/);
+  assert.match(problemOf('{"a":1}'), /没有找到 usage/);
+  assert.match(problemOf('Total: $0.42'), /只找到了金额/);
+  assert.match(problemOf('hello'), /没有识别出用量/);
 });

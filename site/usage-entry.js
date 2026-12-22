@@ -2,21 +2,21 @@
 // fills in, in 「管理 · 全部作品」 and from the preview drawer. Readers and ordinary members never see
 // it, and the server only takes writes from administrators.
 //
-// A pasted tool summary or API usage is read in the browser (usage-paste.js) and only the numbers
-// are kept. Fields take 31k or 1.6M. Numbers that look mistyped are marked in red but never stop a
-// save; text that is not a number does, since the server would refuse it. Converted amounts appear
+// A pasted tool summary or API usage is read in the browser as soon as it is pasted (usage-paste.js) and
+// only the numbers are kept; text that cannot be read stays, with the reason beside it. Fields take 31k,
+// 1.6M or 3.1万 and show the full number once left. Numbers that look mistyped are marked in red but never
+// stop a save; text that is not a number does, since the server would refuse it. Converted amounts appear
 // only while the server's switch is on.
 import { $, $$, esc, formatTime, icon } from './ui.js';
 import { accountVersion, api, metricsInfo, openDialog, refreshPlatform, toast } from './platform.js';
-import { KINDS, parseAmount, recognize, warnings } from './usage-paste.js';
+import { KINDS, parseAmount, parseDuration, problemOf, recognize, warnings } from './usage-paste.js';
 import { PAID_BASIS, SOURCES, costOf, costShown, formatMoney, formatTokens, priceFor, tokensOf } from './usage.js';
 import { currencyNow, loadPricing, pricingNow } from './usage-view.js';
 
-// Fields in the order of the form; minutes for time, which is stored in seconds.
+// Fields in the order of the form: tokens, then the run. Time is entered in minutes and stored in seconds.
 const FIELDS = [
-  ['requests', '请求次数'], ['durationSec', '生成耗时（分钟）'],
-  ['input', '输入'], ['cacheRead', '缓存读取'], ['cacheWrite', '缓存写入'], ['output', '输出（含推理）'],
-  ['reasoning', '其中推理（选填）'],
+  ['input', '输入', '31k'], ['cacheRead', '缓存读取', '1.6M'], ['cacheWrite', '缓存写入'], ['output', '输出（含推理）', '6.1k'],
+  ['reasoning', '其中推理（选填）'], ['requests', '请求次数'], ['durationSec', '生成耗时（分钟）', '35 或 35m 8s'],
 ];
 const PAID = { '': '—', ...PAID_BASIS };
 // Where recognised numbers usually come from; the administrator can change it.
@@ -24,24 +24,33 @@ const SOURCE_OF = { 'claude-code': 'harness', codex: 'harness', anthropic: 'api'
 const finite = (n) => typeof n === 'number' && Number.isFinite(n);
 const shown = (key, value) => (!finite(value) ? '' : key === 'durationSec' ? String(Math.round((value / 60) * 10) / 10) : value.toLocaleString('en'));
 
-export function usageEntryHtml() {
-  return `<section class="usage-entry" data-usage-entry>
-    <h3 class="mini-heading">用量<span class="badge">仅管理员</span></h3>
-    <p class="field-hint">把工具结束时显示的用量统计，或 API 返回的 usage 粘贴进来，会自动识别。原文不保存，只保存识别出的数字；随这里的「保存」一起提交，不进审核队列。</p>
-    <textarea class="input usage-paste" rows="3" data-usage-paste aria-label="粘贴用量统计" placeholder="Total cost: … / Token usage: … / {&quot;usage&quot;: …}"></textarea>
-    <p class="usage-recognize"><button class="btn sm" type="button" data-usage-recognize>识别</button><span class="fine" role="status" data-usage-status></span></p>
-    <p class="usage-model"><span class="field-label">模型（取自作品信息）</span><b data-usage-model data-i18n-ignore></b></p>
+// A field's text in the unit it is stored in; undefined when empty, null when it is not a number.
+function readValue(key, text) {
+  const n = parseAmount(text);
+  if (key !== 'durationSec') return n == null ? n : Math.round(n);
+  return n === null ? parseDuration(text) : n === undefined ? n : Math.round(n * 60 * 1000) / 1000;
+}
+
+// fold: closed to one line, for the upload form, where it is optional and rarely used.
+export function usageEntryHtml({ fold = false } = {}) {
+  const body = `<p class="field-hint">粘贴工具结束时显示的用量统计，或 API 返回的 usage，数字会自动填进下面。原文不保存；数字随表单一起保存，不进审核队列。</p>
+    <textarea class="input usage-paste" rows="3" data-usage-paste autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="粘贴用量统计" placeholder="Total cost: … / Token usage: … / {&quot;usage&quot;: …}"></textarea>
+    <p class="usage-recognize"><button class="btn sm" type="button" data-usage-recognize disabled>识别</button><span class="fine" role="status" data-usage-status></span></p>
+    <details class="fold"><summary>${icon('next')}能识别哪些内容</summary><ul class="plain"><li>Claude Code 的 /cost 统计、Codex 结束时的 Token usage 一行，以及两者的会话日志（JSONL）。</li><li>Anthropic、OpenAI、Gemini 接口返回的 usage，可以是整段响应、多段响应或其中一截。</li><li>写明名称的数字，如「输入 31k，缓存读取 1.6M，输出 6.1k」。</li></ul></details>
+    <p class="usage-model" hidden><span class="field-label">模型（取自作品信息）</span><b data-usage-model data-i18n-ignore></b></p>
     <div class="usage-grid">
-      ${FIELDS.map(([key, label]) => `<label class="field" data-usage-field="${key}"><span class="field-label">${label}</span><input class="input" name="usage_${key}" inputmode="decimal" autocomplete="off"><span class="field-hint usage-warn" data-usage-warn="${key}"></span></label>`).join('')}
+      ${FIELDS.map(([key, label, example = '']) => `<label class="field" data-usage-field="${key}"><span class="field-label">${label}</span><input class="input" name="usage_${key}" inputmode="decimal" autocomplete="off" enterkeyhint="next" placeholder="${example}"><span class="field-hint usage-warn" data-usage-warn="${key}"></span></label>`).join('')}
       <div class="field usage-paid"><span class="field-label">实付（选填）</span>
         <span class="usage-paid-row"><span class="usage-paid-money" data-usage-money></span>
         <select class="input" name="usage_paidBasis" aria-label="实付方式">${Object.entries(PAID).map(([value, text]) => `<option value="${value}">${text}</option>`).join('')}</select></span></div>
     </div>
-    <div class="field"><span class="field-label">来源</span><div class="seg usage-source" role="radiogroup" aria-label="来源">${Object.entries(SOURCES).map(([value, text]) => `<button type="button" role="radio" aria-checked="false" data-usage-source="${value}">${text}</button>`).join('')}</div></div>
+    <fieldset class="field usage-source"><legend class="field-label">数字的来源</legend><div class="seg">${Object.entries(SOURCES).map(([value, text]) => `<label><input type="radio" name="usage_source" value="${value}"><span>${text}</span></label>`).join('')}</div></fieldset>
     <div class="usage-sum" data-usage-sum></div>
     <p class="field-hint usage-error" role="alert" data-usage-error></p>
-    <p class="fine" data-usage-meta>录入人与时间记进这件作品的管理记录，读者看不到。</p>
-  </section>`;
+    <p class="fine" data-usage-meta>录入人与时间记进这件作品的管理记录，读者看不到。</p>`;
+  const title = '<h3 class="mini-heading">用量<span class="badge">仅管理员</span></h3>';
+  return fold ? `<details class="usage-entry" data-usage-entry><summary>${icon('next')}${title}<small>选填 · token、请求次数与耗时</small></summary><div>${body}</div></details>`
+    : `<section class="usage-entry" data-usage-entry>${title}${body}</section>`;
 }
 
 // What the fields say (texts: field → text). A field still showing the text a loaded or recognised value
@@ -52,9 +61,9 @@ export function readFields(texts, exact, { amount: amountText = '', currency = '
   for (const [key] of FIELDS) {
     const text = texts[key] ?? '';
     if (exact[key] && text === exact[key].text) { if (finite(exact[key].value)) usage[key] = exact[key].value; continue; }
-    const n = parseAmount(text);
+    const n = readValue(key, text);
     if (n === null) bad.push(key);
-    else if (n !== undefined) usage[key] = key === 'durationSec' ? Math.round(n * 60 * 1000) / 1000 : Math.round(n);
+    else if (n !== undefined) usage[key] = n;
   }
   const amount = parseAmount(amountText);
   if (amount === null) bad.push('paidAmount');
@@ -82,7 +91,7 @@ export function bindUsageEntry(block, { modelOf = () => null, draft = {} } = {})
   function setSource(value) {
     source = value;
     draft.source = value;
-    $$('[data-usage-source]', block).forEach((b) => b.setAttribute('aria-checked', String(b.dataset.usageSource === value)));
+    $$('[name="usage_source"]', block).forEach((option) => { option.checked = option.value === value; });
   }
   function setExact(key, value) {
     input(key).value = shown(key, value);
@@ -114,7 +123,8 @@ export function bindUsageEntry(block, { modelOf = () => null, draft = {} } = {})
       note.classList.toggle('is-issue', Boolean(note.textContent));
     }
     const model = modelOf();
-    $('[data-usage-model]', block).textContent = model?.name ?? '—';
+    $('[data-usage-model]', block).textContent = model?.name ?? '';
+    $('.usage-model', block).hidden = !model?.name;
     const pricing = pricingNow(), tokens = tokensOf(usage);
     const cost = costShown(pricing) ? costOf(usage, priceFor(pricing, model?.id), pricing.fx) : null;
     const tool = recognised?.shown && costShown(pricing) ? `<span>工具显示</span> <span class="usage-mono">$${esc(recognised.shown.amount)}</span>` : '';
@@ -137,34 +147,66 @@ export function bindUsageEntry(block, { modelOf = () => null, draft = {} } = {})
     refresh();
   }
 
-  block.addEventListener('input', (e) => { if (e.target.name?.startsWith('usage_')) refresh(); });
-  block.addEventListener('change', (e) => { if (e.target.name?.startsWith('usage_')) refresh(); });
-  block.addEventListener('click', (e) => {
-    const pick = e.target.closest('[data-usage-source]');
-    if (pick) { setSource(pick.dataset.usageSource); refresh(); return; }
-    if (!e.target.closest('[data-usage-recognize]')) return;
-    const paste = $('[data-usage-paste]', block);
+  // Says beside the text what was read and where it went, or why nothing was.
+  function report(result, problem = '') {
+    const names = (list) => `<span class="names">${list.map(([, label]) => `<span>${label}</span>`).join('')}</span>`;
+    status.classList.toggle('is-issue', Boolean(problem));
+    if (problem) { status.innerHTML = `${icon('alert')}<span>${esc(problem)}</span>`; return; }
+    const found = FIELDS.filter(([key]) => finite(result.usage[key])), missing = FIELDS.filter(([key]) => !finite(result.usage[key]));
+    status.innerHTML = `${icon('check')}<span><b>${esc(KINDS[result.kind] ?? result.kind)}</b>${result.parts > 1 ? ` · <span>${esc(`合计 ${result.parts} 段`)}</span>` : ''} · <span>已填入：</span>${names(found)}${missing.length ? `<br><span>没有找到：</span>${names(missing)}` : ''}${
+      result.skipped ? `<br><span>${esc(`有 ${result.skipped} 行没有读懂，已跳过`)}</span>` : ''}${
+      result.kind === 'text' ? '<br><span>请核对「输入」是否已经扣除缓存读取。</span>' : ''}</span>`;
+  }
+  const paste = $('[data-usage-paste]', block), button = $('[data-usage-recognize]', block);
+  function takePaste() {
     const result = recognize(paste.value);
-    if (!result) { status.textContent = '没有识别出用量，可以直接在下面填写。'; status.classList.add('is-issue'); return; }
-    if (result.reset) { status.textContent = '检测到计数器重置，建议用回填脚本'; status.classList.add('is-issue'); return; }
+    if (!result) return report(null, problemOf(paste.value));
+    if (result.reset) return report(null, '检测到计数器重置，建议用回填脚本');
     recognised = result;
     draft.recognised = result;
     // Only what the paste contains replaces a field; numbers typed by hand for the rest stay.
-    for (const [key] of FIELDS) if (finite(result.usage[key])) setExact(key, result.usage[key]);
+    for (const [key] of FIELDS) {
+      const read = finite(result.usage[key]);
+      if (read) setExact(key, result.usage[key]);
+      input(key).closest('.field').classList.toggle('is-filled', read);
+    }
     if (result.usage.source && SOURCES[result.usage.source]) setSource(result.usage.source);
-    else if (!source || SOURCE_OF[result.kind]) setSource(SOURCE_OF[result.kind] ?? 'log');
+    // Loose words do not tell where they came from; that stays with the administrator.
+    else if (result.kind !== 'text' && (!source || SOURCE_OF[result.kind])) setSource(SOURCE_OF[result.kind] ?? 'log');
     // The pasted text is not kept: only the numbers move into the fields.
     paste.value = '';
-    const items = FIELDS.filter(([key]) => finite(result.usage[key])).length;
-    status.classList.remove('is-issue');
-    status.innerHTML = `${icon('check')}<span><span>已识别：</span><span>${esc(KINDS[result.kind] ?? result.kind)}</span> · <span>${esc(`${items} 项`)}</span>${result.parts > 1 ? ` · <span>${esc(`合计 ${result.parts} 段`)}</span>` : ''}</span>`;
+    button.disabled = true;
+    report(result);
+    refresh();
+    block.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  block.addEventListener('input', (e) => {
+    if (e.target === paste) {
+      button.disabled = !paste.value.trim();
+      if (!paste.value.trim()) status.replaceChildren();
+      // Pasted or dropped text is complete; typed text waits for the button.
+      else if (/^insertFrom(?:Paste|Drop)/.test(e.inputType ?? '')) takePaste();
+    } else if (e.target.name?.startsWith('usage_')) { e.target.closest('.field')?.classList.remove('is-filled'); refresh(); }
+  });
+  block.addEventListener('change', (e) => {
+    const key = e.target.name?.startsWith('usage_') ? e.target.name.slice(6) : '';
+    if (!key) return;
+    if (key === 'source') setSource(e.target.value);
+    // A readable number settles into the way a loaded one is shown; its exact value is kept.
+    else if (FIELDS.some(([name]) => name === key) && e.target.value !== exact[key]?.text) {
+      const value = readValue(key, e.target.value);
+      if (value != null) setExact(key, value);
+    }
     refresh();
   });
+  button.addEventListener('click', takePaste);
 
   // Back from a redraw: the typed text and the chosen source come back.
   if (draft.texts) {
     for (const [key, value] of Object.entries(draft.texts)) if (input(key)) input(key).value = value;
     setSource(source);
+    if (Object.values(draft.texts).some(Boolean)) block.setAttribute('open', '');
   }
   refresh();
 
@@ -189,10 +231,15 @@ export function bindUsageEntry(block, { modelOf = () => null, draft = {} } = {})
       const { usage, paid, bad, amountWithoutBasis } = values();
       const empty = !Object.keys(usage).length && !paid;
       problem.textContent = '';
-      const fail = (text) => { problem.textContent = text; return { error: text }; };
-      if (bad.length) return fail('用量里有无法识别的数字，请改正或清空');
-      if (amountWithoutBasis) return fail('填写实付金额时请选择实付方式');
-      if (!empty && !source) return fail('请选择数字的来源');
+      const fail = (text, name) => {
+        problem.textContent = text;
+        if (block.matches('details')) block.open = true;
+        block.querySelector(`[name="usage_${name}"]`)?.focus();
+        return { error: text };
+      };
+      if (bad.length) return fail('用量里有无法识别的数字，请改正或清空', bad[0]);
+      if (amountWithoutBasis) return fail('填写实付金额时请选择实付方式', 'paidBasis');
+      if (!empty && !source) return fail('请选择数字的来源', 'source');
       const next = empty ? null : { ...usage, ...(paid ? { paid } : {}), source };
       const same = JSON.stringify(normal(next)) === JSON.stringify(normal(initial));
       return { usage: next, changed: !same };
@@ -243,16 +290,19 @@ export async function loadInto(entry, task, id) {
 // The drawer's 「编辑」/「录入」: the block alone in a sheet.
 export function openUsageSheet(work, { modelName } = {}) {
   const owner = accountVersion();
+  let ready = false, saving = false, entry = null;
+  // A number that cannot be read counts as an edit too: it would be lost all the same.
+  const edited = () => { const read = ready ? entry.read() : null; return Boolean(read?.changed || read?.error); };
   const sheet = openDialog({
     title: '用量',
     className: 'usage-sheet',
     accountBound: true,
+    confirmClose: () => (edited() ? '填写的用量还没有保存，关闭后会丢失。' : ''),
     body: `<form novalidate data-usage-form>${usageEntryHtml()}
       <div class="sheet-actions"><button class="btn" type="button" data-sheet-close>取消</button><button class="btn primary" type="submit" disabled>保存</button></div></form>`,
   });
   const form = $('[data-usage-form]', sheet.el);
-  const entry = bindUsageEntry($('[data-usage-entry]', form), { modelOf: () => ({ id: work.model, name: modelName ?? work.modelName }) });
-  let ready = false, saving = false;
+  entry = bindUsageEntry($('[data-usage-entry]', form), { modelOf: () => ({ id: work.model, name: modelName ?? work.modelName }) });
   void loadInto(entry, work.task, work.id).then((ok) => { ready = ok; $('[type="submit"]', form).disabled = !ok; });
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
