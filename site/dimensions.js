@@ -6,6 +6,7 @@
 import { setPageTitle } from './i18n.js';
 import { $, $$, brandMark, esc, formatDate, pad, store, vendorLine } from './ui.js';
 import { api, isStaff, platform } from './platform.js';
+import { modelName, redraw } from './board-tools.js';
 
 // Every radar on the page shares one scale, so cards compare at a glance: 900–1500 unless something drawn
 // (a score with its interval, or a prior) falls outside, and then widened to the next hundred. 1000 is the
@@ -37,7 +38,7 @@ export const chartedDimensions = (dimensions) => dimensions.filter((dimension) =
 // Where a score sits between the centre (900) and the outer ring (1500), clamped to the chart.
 export const scaleOf = (score, scale = SCALE) => Math.min(1, Math.max(0, (score - scale.min) / (scale.max - scale.min)));
 
-// The page's scale for these entries, and its labelled rings: 1000 and every 200 from it inside the scale,
+// The page's scale for these entries, and its rings: 1000 and every 200 from it inside the scale,
 // every 400 once the scale has widened past 900 points, so the rings stay apart.
 export function scaleFor(entries, dimensions) {
   const values = entries.flatMap((entry) => [entry.prior, ...axesOf(entry, dimensions).flatMap((axis) => [axis.score - axis.interval, axis.score + axis.interval])])
@@ -48,15 +49,6 @@ export function scaleFor(entries, dimensions) {
   const ticks = [];
   for (let tick = 1000 - Math.floor((999 - min) / step) * step; tick < max; tick += step) ticks.push(tick);
   return { min, max, step, ticks };
-}
-
-// Which rings carry their value. Labels run along one line from the centre; on a widened scale the rings are
-// close, so only every k-th ring from 1000 is labelled, keeping at least `gap` px (vertically) between labels.
-export function tickLabels(scale, n, radius = RADAR.radius, gap = 12) {
-  const ring = (radius * scale.step) / (scale.max - scale.min);
-  const rise = Math.max(0.5, Math.abs(Math.sin(angleOf(0.5, n))));
-  const every = Math.max(1, Math.ceil(gap / (ring * rise)));
-  return scale.ticks.filter((tick) => Math.abs(Math.round((tick - 1000) / scale.step)) % every === 0);
 }
 
 // Axis i of n starts at 12 o'clock and runs clockwise; value 1 lands on the outer ring.
@@ -120,12 +112,6 @@ function radar(entry, dimensions, name, scale) {
   const at = (i, value) => radarPoint(i, n, value, radius, cx, cy);
   const ring = (value, cls) => `<circle class="${cls}" cx="${cx}" cy="${cy}" r="${fixed(radius * value)}"/>`;
   const rings = [...scale.ticks.map((tick) => ring(scaleOf(tick, scale), `radar-ring${tick === 1000 ? ' is-mid' : ''}`)), ring(1, 'radar-ring')].join('');
-  // Tick values run along the bisector of the first two axes, clear of the labels.
-  const ticks = tickLabels(scale, n, radius).map((tick) => {
-    const angle = angleOf(0.5, n);
-    const r = radius * scaleOf(tick, scale);
-    return `<text class="radar-tick" x="${fixed(cx + Math.cos(angle) * r + 3)}" y="${fixed(cy + Math.sin(angle) * r - 3)}">${tick}</text>`;
-  }).join('');
   const spokes = axes.map((_, i) => {
     const [x, y] = at(i, 1);
     return `<line class="radar-spoke" x1="${cx}" y1="${cy}" x2="${fixed(x)}" y2="${fixed(y)}"/>`;
@@ -152,9 +138,9 @@ function radar(entry, dimensions, name, scale) {
   }).join('');
   const marks = (draw) => axes.map((axis, i) => draw(axis, i, ...at(i, axis.value).map(fixed))).join('');
   return `<svg class="radar" viewBox="0 0 ${width} ${height}" role="group" aria-label="${esc(`${name} 各维度分`)}">
-    ${rings}${spokes}${ticks}${prior}<polygon class="radar-area${axes.every((axis) => axis.thin) ? ' is-thin' : ''}" points="${shape}"/>${whiskers}
+    ${rings}${spokes}${prior}<polygon class="radar-area${axes.every((axis) => axis.thin) ? ' is-thin' : ''}" points="${shape}"/>${whiskers}
     ${marks((axis, i, x, y) => `<circle class="radar-dot${axis.thin ? ' is-thin' : ''}" cx="${x}" cy="${y}" r="4"/>`)}${labels}
-    ${marks((axis, i, x, y) => `<circle class="radar-hit" cx="${x}" cy="${y}" r="14" tabindex="0" data-axis="${i}" aria-label="${esc(axisText(axis))}"/>`)}
+    ${marks((axis, i, x, y) => `<circle class="radar-hit" cx="${x}" cy="${y}" r="14" role="img" tabindex="0" data-axis="${i}" aria-label="${esc(axisText(axis))}"/>`)}
   </svg>`;
 }
 
@@ -171,7 +157,7 @@ function tipHtml(axis, entry) {
   return `<b><span>${esc(dimension.name)}</span> · <span>${esc(`${axis.score} ±${axis.interval}`)}</span></b>${lines.join('')}`;
 }
 
-const modelLine = (entry, unit, m, extra = '') => `<span class="board-model">${brandMark(m, 'brand-mark sm')}<span class="board-name"><b data-i18n-ignore>${esc(entry.modelName)}</b>${unit === 'config' && entry.effort ? `<span class="badge" data-i18n-ignore>${esc(entry.effort)}</span>` : ''}${extra}</span></span>`;
+const modelLine = (entry, unit, m, extra = '') => `<span class="board-model">${brandMark(m, 'brand-mark sm')}<span class="board-name">${modelName(m, entry.key, entry.modelName)}${unit === 'config' && entry.effort ? `<span class="badge" data-i18n-ignore>${esc(entry.effort)}</span>` : ''}${extra}</span></span>`;
 const priorText = (entry) => (entry.prior == null ? '<span>没有分类分</span>' : `<span>分类分 ${esc(entry.prior)}</span>`);
 
 function card(entry, dimensions, unit, m, scale) {
@@ -217,7 +203,7 @@ function board(rows, unit, modelOf, dimension) {
       <td class="c-games">${esc(row.n)}</td>
     </tr>`;
   }).join('');
-  return `<div class="board-wrap"><table class="board dims-board">
+  return `<div class="board-wrap is-fit"><table class="board dims-board">
     <thead><tr><th class="c-rank" scope="col">名次</th><th class="c-model" scope="col">${unit === 'model' ? '模型' : '模型 · 档位'}</th><th class="c-score" scope="col">维度分</th><th class="c-range" scope="col"><span class="sr">区间</span></th><th class="c-games" scope="col">作答</th></tr></thead>
     <tbody>${body}</tbody>
   </table></div>`;
@@ -263,12 +249,12 @@ export function mount(root, ctx) {
     `<button type="button" ${attr}="${esc(value)}" aria-pressed="${value === current}">${esc(text)}</button>`).join('')}</div>`;
 
   function page(body, meta = '') {
-    root.innerHTML = `${ctx.pageStart({ title: '维度图', section: 'arena', heading: '各维度分',
+    redraw(root, `${ctx.pageStart({ title: '维度图', section: 'arena', heading: '各维度分',
       crumbs: [{ text: '盲评', href: '#/arena' }, { text: '维度图' }],
-      description: '测试版：由管理员在引导式盲评里答的测评点计算，不进任何榜单。每个维度和主榜一样按 Bradley–Terry 单独拟合，从这个条目自己的对应分类分（全部时取总榜分）起步：作答少时贴着基准分，作答多了才离开，离开的方向就是长板或短板。',
+      description: '测试版：由管理员在引导式盲评里答的测评点计算，不进任何榜单。',
       meta, nav: ctx.sideNav('维度图', [['#/arena', 'blind', '盲评大厅', false], ['#/dimensions', 'rank', '维度图', true]]) })}
       <section class="block wrap dims">${body}</section>
-    ${ctx.pageEnd()}`;
+    ${ctx.pageEnd()}`);
   }
 
   function gate() {
@@ -283,7 +269,7 @@ export function mount(root, ctx) {
   function radarView(entries, dimensions, noun) {
     const charted = entries.filter((entry) => dimensions.some((dimension) => entry.dimensions?.[dimension.id]?.n));
     const scale = scaleFor(charted, dimensions);
-    return `<p class="dims-key"><span>刻度 ${scale.min}–${scale.max}，所有卡片相同</span><span><i class="dims-swatch is-prior"></i>虚线圈：这个条目的基准分（分类分或总榜分），伸出去的是长板</span><span><i class="dims-swatch is-whisker"></i>须线：95% 区间</span><span><i class="dims-swatch is-thin"></i>空心点、虚线：不足 ${THIN_ANSWERS} 票</span></p>
+    return `<p class="dims-key"><span>刻度 ${scale.min}–${scale.max}，所有卡片相同</span><span>每圈 ${scale.step} 分，深色圈是 1000</span><span><i class="dims-swatch is-prior"></i>虚线圈：这个条目的基准分（分类分或总榜分），伸出去的是长板</span><span><i class="dims-swatch is-whisker"></i>须线：95% 区间</span><span><i class="dims-swatch is-thin"></i>空心点、虚线：不足 ${THIN_ANSWERS} 票</span></p>
       ${charted.length ? `<div class="dims-grid">${charted.map((entry) => card(entry, dimensions, unit, modelOf(entry), scale)).join('')}</div>`
         : `<p class="muted">还没有${noun}答过测评点。</p>`}
       <h3 class="dims-heading">明细</h3>
@@ -326,7 +312,7 @@ export function mount(root, ctx) {
       <div class="board-empty-actions"><a class="btn primary" href="#/arena/random">随机一组</a></div></div>`, meta);
     const body = view === 'board' ? boardView(dimensions) : view === 'health' ? healthView(dimensions) : radarView(entries, dimensions, noun);
     page(`${toolbar}<div class="dims-panel" id="dims-panel" role="tabpanel" aria-labelledby="dims-tab-${view}">${body}
-      <p class="dims-foot"><span>只统计带测评点的测试对局。</span><span>两边是同一${noun}的一对不计。</span>${totals.since ? `<span>数据从 ${formatDate(totals.since)} 到 ${formatDate(totals.until)}。</span>` : ''}<span><span>有测评点的题目类型：</span>${data.categories.map((cat) => `<span>${esc(CATEGORIES[cat] ?? cat)}</span>`).join(' · ')}</span></p></div>`, meta);
+      <p class="dims-foot">${view === 'radar' ? '<span>每个维度和主榜一样按 Bradley–Terry 单独拟合，从条目自己的基准分起步。</span><span>作答少时贴着基准分，作答多了才离开，离开的方向就是长板或短板。</span>' : ''}<span>只统计带测评点的测试对局。</span><span>两边是同一${noun}的一对不计。</span>${totals.since ? `<span>数据从 ${formatDate(totals.since)} 到 ${formatDate(totals.until)}。</span>` : ''}<span><span>有测评点的题目类型：</span>${data.categories.map((cat) => `<span>${esc(CATEGORIES[cat] ?? cat)}</span>`).join(' · ')}</span></p></div>`, meta);
   }
 
   // Every load, including one that ends at the gate, makes earlier reads stale; a read that lands is shown
@@ -421,6 +407,7 @@ export function mount(root, ctx) {
   };
   // Arrow keys move between the tabs, as in any tab list.
   const onKey = (event) => {
+    if (event.key === 'Escape') hideTip();
     const tab = event.target.closest?.('[data-dims-view]');
     if (!tab || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
     const keys = Object.keys(VIEWS), i = keys.indexOf(tab.dataset.dimsView);
@@ -429,7 +416,8 @@ export function mount(root, ctx) {
     setView(keys[to], true);
   };
   const onOver = (event) => { const hit = event.target.closest?.('.radar-hit'); if (hit) showTip(hit); };
-  const onOut = (event) => { if (event.target.closest?.('.radar-hit')) hideTip(); };
+  // A finger leaves the dot as soon as it lifts; its tip stays until another tap moves the focus.
+  const onOut = (event) => { if (event.pointerType !== 'touch' && event.target.closest?.('.radar-hit')) hideTip(); };
   root.addEventListener('click', onClick);
   root.addEventListener('keydown', onKey);
   root.addEventListener('pointerover', onOver);

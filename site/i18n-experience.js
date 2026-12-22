@@ -338,7 +338,7 @@ const messages = {
   // Guided trial dimension chart (#/dimensions, staff only).
   '维度图': 'Dimensions',
   '各维度分': 'Score by dimension',
-  '测试版：由管理员在引导式盲评里答的测评点计算，不进任何榜单。每个维度和主榜一样按 Bradley–Terry 单独拟合，从这个条目自己的对应分类分（全部时取总榜分）起步：作答少时贴着基准分，作答多了才离开，离开的方向就是长板或短板。': 'Trial: computed from the aspect questions administrators answered in guided blind voting, and kept off every ranking. Each dimension is fitted on its own with Bradley–Terry, as on the main board, starting from the entry’s own category score (or overall score under All). With few answers it stays near that baseline; with more it moves away, and the direction shows a strength or a weakness.',
+  '测试版：由管理员在引导式盲评里答的测评点计算，不进任何榜单。': 'Trial: from the aspect questions administrators answered in guided blind voting. It counts toward no ranking.',
   '测试版：按模型看各维度的单项胜率，只有管理员可见。': 'Trial: each model’s score by dimension, visible to administrators only.',
   '盲评大厅': 'Comparison lobby',
   '视图': 'View',
@@ -351,6 +351,9 @@ const messages = {
   '参与管理员': 'Administrators',
   '明细': 'Details',
   '刻度 {min}–{max}，所有卡片相同': 'One scale for every card, {min}–{max}',
+  '每圈 {n} 分，深色圈是 1000': 'Rings are {n} points apart; the darker ring is 1000',
+  '每个维度和主榜一样按 Bradley–Terry 单独拟合，从条目自己的基准分起步。': 'Each dimension is fitted on its own with Bradley–Terry, like the main board, starting from the entry’s baseline score.',
+  '作答少时贴着基准分，作答多了才离开，离开的方向就是长板或短板。': 'With few answers it stays near the baseline. With more it moves away, and the direction shows a strength or a weakness.',
   '虚线圈：这个条目的基准分（分类分或总榜分），伸出去的是长板': 'Dashed ring: the entry’s baseline score (category or overall); what reaches past it is a strength',
   '须线：95% 区间': 'Whiskers: 95% interval',
   '空心点、虚线：不足 {count} 票': 'Hollow, dashed: fewer than {count} answers',
