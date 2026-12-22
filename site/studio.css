@@ -487,7 +487,7 @@ button.avatar.profile-avatar { position: relative; padding: 0; cursor: pointer; 
 button.avatar.profile-avatar:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 .avatar-change { position: absolute; inset: auto 0 0; padding: 4px 0 7px; background: rgb(18 18 17 / 62%); color: #ecebe6; font: 500 11px/1 var(--sans); letter-spacing: 0.1em; text-align: center; opacity: 0; transition: opacity 0.2s; }
 .profile-avatar:hover .avatar-change, .profile-avatar:focus-visible .avatar-change { opacity: 1; }
-@media (hover: none) { .avatar-change { opacity: 1; } }
+@media (hover: none) { .avatar-change { display: none; } }
 dialog.sheet.avatar-sheet { width: min(440px, calc(100% - 32px)); }
 .avatar-picks { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
 .avatar-pick { aspect-ratio: 1; padding: 3px; border: 2px solid transparent; border-radius: 50%; background: none; cursor: pointer; transition: border-color 0.15s, transform 0.2s var(--ease); }
@@ -530,16 +530,17 @@ dialog.sheet.avatar-sheet { width: min(440px, calc(100% - 32px)); }
 .profile-section-head p, .profile-reactions p { color: var(--muted); font-size: 11px; }
 .profile-section-head b, .profile-reactions p b { font-weight: 500; color: var(--ink-2); }
 .activity-scroll { overflow-x: auto; scrollbar-width: thin; padding-bottom: 4px; }
-.activity-calendar { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(11px, 1fr); gap: 3px; min-width: 757px; padding-right: 1px; }
+.activity-calendar { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(11px, 1fr); gap: 3px; min-width: 757px; padding-right: 3px; }
 .activity-week { display: grid; grid-template-rows: 18px repeat(7, 11px); gap: 3px; }
 .activity-month { font-size: 10px; color: var(--muted); white-space: nowrap; line-height: 14px; }
-.activity-weekdays { font-size: 9px; color: var(--muted); line-height: 11px; }
+.activity-weekdays { position: sticky; left: 0; z-index: 1; padding-right: 4px; background: var(--bg); font-size: 9px; color: var(--muted); line-height: 11px; }
 .activity-day { display: block; width: 11px; height: 11px; border-radius: 2px; background: var(--surface-2); border: 1px solid var(--line); }
 .activity-day[data-level="1"] { background: color-mix(in srgb, var(--ink) 18%, var(--bg)); border-color: color-mix(in srgb, var(--ink) 28%, var(--bg)); }
 .activity-day[data-level="2"] { background: color-mix(in srgb, var(--ink) 38%, var(--bg)); border-color: transparent; }
 .activity-day[data-level="3"] { background: color-mix(in srgb, var(--ink) 62%, var(--bg)); border-color: transparent; }
 .activity-day[data-level="4"] { background: var(--ink); border-color: transparent; }
 .activity-day.outside { visibility: hidden; }
+.activity-day.is-picked { outline: 1.5px solid var(--ink); outline-offset: 1px; }
 .activity-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 10px; color: var(--muted); font-size: 10px; }
 .activity-legend { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
 .profile-reactions { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 22px 0; border-bottom: 1px solid var(--line); }
@@ -1189,6 +1190,14 @@ fieldset.field > legend { padding: 0; margin-bottom: 6px; }
   .home-proof { display: none; }
   .profile-settings { gap: 16px; }
   .profile-reactions { flex-wrap: wrap; }
+  /* The text takes the whole width; the actions follow under it. */
+  .submission-question { flex-wrap: wrap; align-items: flex-start; gap: 10px; }
+  .submission-question-mark { display: none; }
+  .submission-question .summary { white-space: normal; }
+  .submission-question > .actions { flex: 0 0 100%; flex-wrap: wrap; }
+  .submission-question > .actions:has(> a.btn:only-child) { display: none; } /* 查看题目: the title is the same link */
+  .submission-question .row-pick { align-self: flex-start; margin-top: 4px; }
+  .submission-question .row-pick ~ .actions { padding-left: 28px; }
   .site-nav { display: none; }
   .topbar-sep, .topbar-dock .topbar-cta, .topbar-dock .topbar-github { display: none; }
   .topbar:not(.sandbar) .account { order: 2; }
@@ -1365,12 +1374,7 @@ fieldset.field > legend { padding: 0; margin-bottom: 6px; }
   .platform-layout .workspace { min-height: 55vh; }
   .account-empty { min-height: 320px; }
   .question-meta { font-size: 11px; }
-  .submission-question { gap: 10px; }
-  .submission-question > .btn { display: none; }
-  .submission-question.can-resubmit { flex-wrap: wrap; }
-  .submission-question.can-resubmit .submission-question-body { flex-basis: calc(100% - 52px); }
-  .submission-question.can-resubmit > .actions { width: 100%; padding-left: 52px; }
-  .submission-question.can-resubmit > .actions .btn { flex: 1; justify-content: center; }
+  .chips:is(.work-filters, .work-manage-filters) { flex-wrap: nowrap; margin-inline: calc(-1 * var(--gutter)); padding: 2px var(--gutter); overflow-x: auto; scrollbar-width: none; }
   .submission-section .work-row { grid-template-columns: 76px minmax(0, 1fr); gap: 12px; }
   .submission-section .work-side { grid-column: 2; align-items: flex-start; }
   .submission-section .work-row.is-pickable { grid-template-columns: 18px 76px minmax(0, 1fr); }

@@ -630,12 +630,12 @@ function fitKeyboard(dialog) {
 }
 
 // Where the focus goes when a sheet opens: what it marks, else the first text field in sight, else 取消 of a
-// confirmation, else its title. Never a control that a stray Enter would set off. A touch screen skips the
-// fields, so the keyboard does not cover the sheet before it is read.
+// confirmation, else its title. Never a control that a stray Enter would set off, nor a field that opens its
+// list on focus. A touch screen skips the fields, so the keyboard does not cover the sheet before it is read.
 function focusSheet(dialog) {
   const body = $('.sheet-body', dialog);
   const field = matchMedia('(pointer: coarse)').matches ? null
-    : $$('input:not([type="checkbox"], [type="radio"], [type="file"]), textarea', body).find((el) => !el.disabled && !el.readOnly && el.offsetParent);
+    : $$('input:not([type="checkbox"], [type="radio"], [type="file"], [role="combobox"]), textarea', body).find((el) => !el.disabled && !el.readOnly && el.offsetParent);
   const inSight = field && field.getBoundingClientRect().bottom <= body.getBoundingClientRect().bottom;
   ($('[data-autofocus]', dialog) ?? (inSight ? field : null)
     ?? (dialog.classList.contains('confirm-sheet') ? $('.sheet-actions [data-sheet-close]', dialog) : null)
@@ -713,6 +713,14 @@ export function unsaved(form, message) {
   const read = () => JSON.stringify([...form.elements].filter((el) => el.name).map((el) => (/^(checkbox|radio)$/.test(el.type) ? el.checked : el.value)));
   const opened = read();
   return () => (read() === opened ? '' : message);
+}
+
+// The pressed button says what it is doing and cannot be pressed twice. Returns the way back after an error.
+export function working(button, text = '保存中…') {
+  const label = [...button.childNodes];
+  button.disabled = true;
+  button.textContent = text;
+  return () => { button.disabled = false; button.replaceChildren(...label); };
 }
 
 export function confirmDialog({ title, message, confirm = '确认', danger = false, accountBound = false }) {
@@ -1041,12 +1049,10 @@ export function openAuth({ mode = 'login', reason = '', name = '' } = {}) {
       const submit = $('[type="submit"]', form);
       if (submit.disabled) return;
       const switchButton = $('[data-switch]', form);
-      const label = submit.textContent;
       let problem = form.password;
       const missing = (field, message) => { problem = field; return new Error(message); };
       $('.form-error', form).textContent = '';
-      submit.textContent = mode === 'login' ? '正在登录…' : '正在注册…';
-      submit.disabled = true;
+      const ready = working(submit, mode === 'login' ? '正在登录…' : '正在注册…');
       switchButton.disabled = true;
       forgot.disabled = true;
       let loginSent = false;
@@ -1075,8 +1081,7 @@ export function openAuth({ mode = 'login', reason = '', name = '' } = {}) {
         sheet.close();
       } catch (error) {
         $('.form-error', form).textContent = error.message;
-        submit.disabled = false;
-        submit.textContent = label;
+        ready();
         switchButton.disabled = false;
         forgot.disabled = false;
         // A mistyped password is the usual reason: type it again straight away.

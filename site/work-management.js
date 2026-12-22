@@ -1,7 +1,7 @@
 // The one sheet where staff manage a work: what it is, how it was made, where it shows and the
 // review step it waits for. Review queues, 全部作品 and gallery pages all open it.
 import { $, $$, brandMark, esc, formatBytes, formatTime, icon, img } from './ui.js';
-import { accountVersion, api, byStaff, canDecide, isSenior, metricsInfo, moderationBadge, openDialog, platform, refreshPlatform, riskLabels, ROLE_LABELS, setFaces, statusBadge, toast, updateRememberedReviewWork } from './platform.js';
+import { accountVersion, api, byStaff, canDecide, isSenior, metricsInfo, moderationBadge, openDialog, platform, refreshPlatform, riskLabels, ROLE_LABELS, setFaces, statusBadge, toast, updateRememberedReviewWork, working } from './platform.js';
 import { benchmarkTask, templatesOf } from './categories.js';
 import { onWorkFieldChange, readWorkFields, registeredModel, workFieldsHtml } from './work-fields.js';
 import { bindUsageEntry, loadInto, saveUsage, usageEntryHtml } from './usage-entry.js';
@@ -81,7 +81,8 @@ function createEditor(form, task, w) {
 }
 
 // onDecided runs after a review verdict and returns a note for its toast (the queue opens its next work).
-export function openWorkManagement(ctx, w, { questions = [], audit = [], onChanged, onDecided, onRemoved } = {}) {
+// refresh reads the gallery's data again; the review queue does it once for a run of decisions.
+export function openWorkManagement(ctx, w, { questions = [], audit = [], onChanged, onDecided, onRemoved, refresh = refreshPlatform } = {}) {
   const owner = accountVersion();
   const listed = ctx.DATA.tasks.find((t) => t.id === w.task);
   const task = listed ?? questions.find((q) => q.id === w.task);
@@ -138,7 +139,7 @@ export function openWorkManagement(ctx, w, { questions = [], audit = [], onChang
     className: 'work-manage-sheet',
     confirmClose: () => (snapshot() === pristine && !usageEdited() ? '' : '作品信息、展示设置或填写的理由还没有保存，关闭后这些改动会丢失。'),
     body: `<form class="work-manage-form" novalidate>
-      <div class="work-manage-body"><div class="work-manage-grid">
+      <div class="work-manage-body" data-autofocus tabindex="-1"><div class="work-manage-grid">
         <aside class="work-manage-facts">
           ${img(screenshot, `${w.title}预览`, 'work-manage-preview', true)}
           <div class="work-manage-heading"><p class="result-model">${brandMark(model)}<span data-i18n-ignore>${esc(model.name)}</span>${w.effort ? `<span class="badge" data-i18n-ignore>${esc(w.effort)}</span>` : ''}</p>
@@ -221,8 +222,12 @@ export function openWorkManagement(ctx, w, { questions = [], audit = [], onChang
         ? '多轮生成或有人工介入，不能参加盲评。' : '请先填写一轮生成且无人工介入的生成信息。');
     $('[data-arena-hint]', form).classList.toggle('is-issue', !ownReason && !blockedReason && !qualified);
   }
-  function setBusy(value) {
+  // button: the one that was pressed, which says what it is doing meanwhile.
+  let ready = null;
+  function setBusy(value, button, text) {
     busy = value;
+    ready?.();
+    ready = button ? working(button, text) : null;
     $('.work-manage-body', form).inert = value;
     $$('button', form).forEach((button) => { button.disabled = value; });
     syncSettings();
@@ -253,7 +258,7 @@ export function openWorkManagement(ctx, w, { questions = [], audit = [], onChang
         if (checked !== initial[key] && (key !== 'show_arena' || !checked || generationOkay())) faces[key] = checked;
       }
     }
-    setBusy(true);
+    setBusy(true, $('[type="submit"]', form));
     let metadataSaved = false, facesSaved = false, usageSaved = false;
     try {
       metadataSaved = await editor.save(meta);
@@ -274,12 +279,12 @@ export function openWorkManagement(ctx, w, { questions = [], audit = [], onChang
       }
       sheet.close();
       toast(metadataSaved || Object.keys(faces).length || usageSaved ? `已保存：${w.title}` : usage ? '信息、展示设置与用量没有改动' : '信息与展示设置没有改动');
-      await refreshPlatform('review');
+      await refresh('review');
     } catch (err) {
       const settingsDone = !Object.keys(faces).length || facesSaved;
       error.textContent = metadataSaved && settingsDone && measured.changed ? `作品信息与展示设置已保存，用量没有保存：${err.message}。请重试保存。`
         : metadataSaved ? `作品信息已保存，展示设置未保存：${err.message}。请重试保存。` : err.message;
-      if (metadataSaved && owner === accountVersion()) await refreshPlatform('review');
+      if (metadataSaved && owner === accountVersion()) await refresh('review');
     } finally { setBusy(false); }
   });
   // A verdict saves information edits first, then records the decision of the current step.
@@ -294,7 +299,7 @@ export function openWorkManagement(ctx, w, { questions = [], audit = [], onChang
     const measured = usageReady ? usage.read() : { changed: false };
     if (measured.error) { error.textContent = measured.error; return; }
     if (movable && form.elements.task.value !== w.task) meta.task = form.elements.task.value;
-    setBusy(true);
+    setBusy(true, $(`[data-verdict="${act}"]`, form), '提交中…');
     try {
       if (await editor.save(meta)) onChanged?.(w);
       if (owner !== accountVersion()) { sheet.close(); return; }
@@ -313,7 +318,7 @@ export function openWorkManagement(ctx, w, { questions = [], audit = [], onChang
       const note = onDecided?.() ?? '';
       toast(`${{ retry: '已重新提交自动审核', approved: listed ? '内容已通过，转入核验' : '内容已通过', rejected: '内容已拒绝，作者会看到理由',
         verified: '已通过核验', questioned: '已标记存疑' }[act]}：${w.title}${note}`);
-      await refreshPlatform('review');
+      await refresh('review');
     } catch (err) { error.textContent = err.message; }
     finally { setBusy(false); }
   }
@@ -333,7 +338,7 @@ export function openWorkManagement(ctx, w, { questions = [], audit = [], onChang
     setBusy(true);
     error.textContent = '';
     try {
-      await withdrawWork(w, packaged, { isCurrent: () => sheet.el.open, onRemoved: () => { sheet.close(); onRemoved?.(); } });
+      await withdrawWork(w, packaged, { isCurrent: () => sheet.el.open, onRemoved: () => { sheet.close(); onRemoved?.(); }, refresh });
     } catch (err) { error.textContent = err.message; }
     finally { setBusy(false); }
   });
@@ -344,7 +349,7 @@ export function openWorkManagement(ctx, w, { questions = [], audit = [], onChang
 
 // Senior admins take a work down from its sheet or a queue row; both ask the same questions.
 // Returns whether the work was taken down.
-export async function withdrawWork(w, packaged, { isCurrent = () => true, onRemoved } = {}) {
+export async function withdrawWork(w, packaged, { isCurrent = () => true, onRemoved, refresh = refreshPlatform } = {}) {
   const owner = accountVersion();
   const body = await withdrawDialog(w, packaged);
   if (!body || !isCurrent() || owner !== accountVersion()) return false;
@@ -352,7 +357,7 @@ export async function withdrawWork(w, packaged, { isCurrent = () => true, onRemo
   if (owner !== accountVersion()) return true;
   onRemoved?.();
   toast(body.void ? '作品已下架，对局已作废' : '作品已下架');
-  await refreshPlatform('delete');
+  await refresh('delete');
   return true;
 }
 
@@ -363,6 +368,7 @@ function withdrawDialog(w, packaged) {
     let answer = null;
     const sheet = openDialog({
       accountBound: true,
+      confirmClose: () => $('textarea', sheet.el).value.trim() && '写好的理由还没有提交，关闭后会丢失。',
       title: '下架这件作品？',
       className: 'confirm-sheet',
       body: `<form class="withdraw-form">

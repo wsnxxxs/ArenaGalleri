@@ -92,7 +92,7 @@ html:has(dialog.sheet[open], .auth-overlay) { overflow: hidden; scrollbar-gutter
   flex: 0 1 auto; min-height: 0; margin: 0 calc(-1 * var(--sheet-x)) calc(-1 * var(--sheet-y)); padding: 2px var(--sheet-x) var(--sheet-y);
   overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
 }
-.sheet-body:has(.sheet-actions) { padding-bottom: 0; }
+.sheet-body:has(.sheet-actions) { padding-bottom: 0; scroll-padding-bottom: 88px; }
 .sheet-text { margin: 0 0 20px; color: var(--ink-2); }
 .sheet-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
 .sheet-body .sheet-actions { position: sticky; bottom: 0; z-index: 1; padding: 18px 0 var(--sheet-y); background: linear-gradient(transparent, var(--sheet-bg) 14px); }
@@ -448,7 +448,9 @@ dialog.sheet.auth-sheet, .auth-overlay .sheet.auth-sheet { width: min(380px, cal
 .result-model .status { margin-left: 2px; }
 .result-by { margin: 8px 0 0; color: var(--muted); font-size: 12.5px; }
 .result-reason { display: flex; gap: 6px; margin: 8px 0 0; color: var(--ink-2); font-size: 12.5px; line-height: 1.6; }
-.result-reason .i { width: 14px; height: 14px; margin-top: 3px; color: var(--accent); }
+.result-reason .i { flex: none; width: 14px; height: 14px; margin-top: 3px; color: var(--accent); }
+/* In the personal centre's lists only a problem is vermilion; progress and results are ink. */
+.submission-section .result-reason:not(.is-issue) .i { color: var(--muted); }
 .result-foot { flex-wrap: wrap; align-items: center; row-gap: 8px; }
 .result-foot .reactions { margin-left: auto; }
 .upload-cover { flex-direction: column; gap: 6px; padding: 24px; text-align: center; background: repeating-linear-gradient(135deg, var(--img-bg) 0 14px, var(--surface-2) 14px 15px); }
@@ -1024,6 +1026,9 @@ dialog.edit-work-sheet { width: min(720px, calc(100% - 32px)); }
 .review-count.is-due { background: var(--ink); color: var(--bg); }
 .review-hint { max-width: 64em; margin: 0 0 18px; color: var(--muted); font-size: 12px; line-height: 1.75; }
 .review-loading { padding: 32px 0; }
+/* Another page or filter is on its way: the old rows stay readable, and a quick answer never dims them. */
+[data-review-list], [data-profile-list], .work-manage-results { transition: opacity 0.2s; }
+[aria-busy="true"]:is([data-review-list], [data-profile-list], .work-manage-results) { opacity: 0.45; transition-delay: 0.15s; }
 .review-empty .btn { gap: 8px; }
 .review-empty .btn .i { width: 14px; height: 14px; }
 .review-error > .i { width: 26px; height: 26px; margin-bottom: 12px; color: var(--accent); }
@@ -1055,7 +1060,7 @@ dialog.edit-work-sheet { width: min(720px, calc(100% - 32px)); }
 .row-pick { display: grid; place-items: center; align-self: stretch; cursor: pointer; }
 .row-pick input { width: 16px; height: 16px; margin: 0; accent-color: var(--ink); cursor: pointer; }
 .review-question .row-pick { flex: 0 0 18px; }
-.bulk-bar { position: sticky; top: var(--topbar); z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 0; background: var(--bg); color: var(--ink-2); font-size: 13px; }
+.bulk-bar { position: sticky; top: var(--topbar-live); z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 0; background: var(--bg); color: var(--ink-2); font-size: 13px; }
 .bulk-bar .row-pick { width: 18px; }
 .bulk-bar [data-bulk-count] { margin-right: auto; }
 .bulk-list { max-height: 200px; overflow: auto; margin: 0 0 14px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; list-style: none; color: var(--ink); font-size: 13px; line-height: 1.7; }
@@ -1067,9 +1072,9 @@ dialog.bulk-sheet { width: min(520px, calc(100% - 32px)); }
 .work-management > .work-manage-heading h3 { font: 600 16px var(--sans); }
 .work-management > .work-manage-heading h3 span { margin-left: 9px; color: var(--muted); font: 12px var(--mono); }
 .work-manage-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin-bottom: 14px; }
-.work-manage-tools .collection-search { flex: 1 1 220px; min-width: 180px; height: 35px; padding: 0 10px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); }
-.work-manage-tools .collection-search:focus-within { border-color: var(--ink-2); }
-.work-manage-tools .collection-search input { width: 100%; outline: 0; }
+:is(.work-manage-tools, .profile-list-tools) .collection-search { flex: 1 1 220px; min-width: 180px; height: 35px; padding: 0 10px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); }
+:is(.work-manage-tools, .profile-list-tools) .collection-search:focus-within { border-color: var(--ink-2); }
+:is(.work-manage-tools, .profile-list-tools) .collection-search input { width: 100%; outline: 0; }
 .work-manage-tools select { flex: 0 1 180px; min-width: 0; max-width: 200px; height: 35px; padding: 0 9px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); color: var(--ink); font: 12px var(--sans); }
 .work-manage-tools select[name="sort"] { flex-basis: 120px; max-width: 150px; }
 .work-management .work-manage-filters { flex-wrap: nowrap; overflow-x: auto; gap: 7px; margin: 0 0 17px; padding: 0 0 4px; scrollbar-width: thin; }
@@ -1103,13 +1108,14 @@ dialog.bulk-sheet { width: min(520px, calc(100% - 32px)); }
 .member-row .badge { font-weight: 400; }
 .member-row .badge.is-accent { border-color: var(--accent); color: var(--accent); }
 .work-state .member-parts { margin: 0 0 0 6px; }
+.work-state > span:has(.member-parts) { white-space: normal; }
 dialog.sheet.member-sheet { width: min(860px, calc(100% - 40px)); }
 :is(.member-sheet, .work-manage-sheet) .sheet-head { margin-bottom: 0; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
 :is(.member-sheet, .work-manage-sheet) .sheet-body { display: flex; flex: 1; flex-direction: column; margin-bottom: 0; padding-block: 0; overflow: hidden; }
 :is(.member-sheet, .work-manage-sheet) form { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .member-body, .work-manage-body {
   flex: 1; min-height: 0; margin-inline: calc(-1 * var(--sheet-x)); padding: 18px var(--sheet-x);
-  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; outline-offset: -2px;
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; outline: none;
 }
 .member-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 32px; align-items: start; }
 .member-id { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; }
@@ -1150,11 +1156,13 @@ dialog.sheet.work-manage-sheet { width: min(1040px, calc(100% - 40px)); }
 .work-manage-preview { display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; overflow: hidden; border: 1px solid var(--line); border-radius: 6px; background: var(--img-bg); }
 .work-manage-preview .img-empty { width: 100%; height: 100%; }
 .work-manage-facts .result-model { gap: 8px; margin: 17px 0 6px; color: var(--ink-2); font-size: 13px; }
-.work-manage-facts .work-manage-heading { display: block; margin: 0 0 17px; }
+.work-manage-facts .work-manage-heading { display: block; margin: 16px 0 14px; }
 .work-manage-facts .work-manage-heading h3 { font: 550 18px/1.6 var(--sans); overflow-wrap: anywhere; }
 .work-manage-facts .work-manage-heading p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
-.work-manage-facts .facts { gap: 9px; margin: 0; font-size: 12px; }
+.work-manage-facts .facts { gap: 9px; margin: 16px 0 0; font-size: 12px; }
 .work-manage-facts .facts > div { grid-template-columns: 5em minmax(0, 1fr); gap: 10px; }
+html[lang="en"] :is(.work-manage-facts, .member-facts, .profile-admin-facts).facts > div,
+html[lang="en"] :is(.work-manage-facts, .member-facts) .facts > div { grid-template-columns: 8.5em minmax(0, 1fr); }
 .work-manage-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
 .work-manage-links .btn { font-size: 12px; }
 .work-manage-facts .facts dd p { margin: 3px 0 0; color: var(--ink-2); overflow-wrap: anywhere; }
@@ -1219,6 +1227,8 @@ dialog.sheet.work-manage-sheet { width: min(1040px, calc(100% - 40px)); }
 @media (max-width: 760px) {
   .work-management > .work-manage-heading { display: block; }
   .work-manage-tools { gap: 7px; }
+  .bulk-bar { gap: 8px; }
+  .bulk-bar .btn { padding-inline: 10px; }
   .work-manage-tools .collection-search { min-width: 0; }
   .work-manage-tools select, .work-manage-tools select[name="sort"] { flex: 1 1 100px; max-width: none; }
   .submission-section .work-row.work-managed-row { grid-template-columns: 76px minmax(0, 1fr); gap: 10px; align-items: start; }
@@ -1236,7 +1246,12 @@ dialog.sheet.work-manage-sheet { width: min(1040px, calc(100% - 40px)); }
   .work-manage-grid { grid-template-columns: minmax(0, 1fr); gap: 25px; }
   .work-manage-preview { max-height: 220px; }
   .work-manage-fields .field-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* 下架 shrinks to its icon and the decision takes a row of its own, so the buttons need two rows at most. */
   .work-manage-actions { padding-top: 12px; }
+  .work-manage-actions .btn { flex: 1 1 auto; justify-content: center; padding-inline: 8px; }
+  .work-manage-actions .btn.primary { flex-basis: 100%; }
+  .work-manage-actions .spacer { display: none; }
+  .work-manage-actions [data-work-delete] { flex: 0 0 38px; gap: 0; margin-left: 0; font-size: 0; }
   .submission-section .work-row.member-row { grid-template-columns: 36px minmax(0, 1fr); gap: 10px; }
   .member-row .avatar { width: 36px; height: 36px; font-size: 14px; }
   .submission-section .work-management .work-row.member-row .work-side { grid-column: 2; }
@@ -1480,8 +1495,7 @@ dialog.sheet.challenge-sheet { width: min(400px, calc(100% - 32px)); }
 .gate-wait { margin: 14px 0 0; color: var(--muted); font-size: 13px; }
 .gate-last { margin: 12px 0 0; color: var(--muted); font: 12.5px var(--mono); }
 .gate-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
-.profile-level { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin: 8px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.7; }
-.profile-level .badge.level { margin-right: 0; }
+.profile-level { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.7; }
 
 .exam-page { max-width: 720px; }
 .exam-intro .collection-heading { margin-bottom: 4px; }
@@ -4196,7 +4210,7 @@ a.author-entry:focus-visible { outline: 2px solid var(--ink); outline-offset: 2p
   gap: 10px;
   margin-bottom: 12px;
 }
-.profile-list-tools .collection-search { flex: 1 1 240px; max-width: 420px; }
+.profile-list-tools .collection-search { max-width: 420px; }
 @media (max-width: 640px) {
   .question-author { max-width: 52%; font-size: 11px; }
   .question-author .question-avatar { flex-basis: 20px; width: 20px; height: 20px; font-size: 9.5px; }

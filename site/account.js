@@ -2,7 +2,7 @@ import { setPageTitle } from './i18n.js';
 // Personal center (#/me), and the admin review queue (#/review[/<tab>]).
 import { $, $$, brandMark, esc, formatDate, formatTime, icon, img } from './ui.js';
 import { memberChips, memberList, memberResults, membersState, openMember } from './member-management.js';
-import { accountVersion, api, apiRemembered, arenaText, autoRejected, avatarFace, byStaff, canDecide, canReviewQuestions, levelBadge, levelKey, levelOf, levelText, confirmDialog, injected, isSenior, isStaff, moderationBadge, openBindEmail, openDialog, platform, QUESTION_LABELS, recall, refreshPlatform, requireUser, reviewCount, reviewVerdict, riskLabels, ROLE_LABELS, setFaces, statusBadge, toast, updateRememberedReviewWork } from './platform.js';
+import { accountVersion, api, apiRemembered, arenaText, autoRejected, avatarFace, byStaff, can, canDecide, canReviewQuestions, levelBadge, levelKey, levelOf, levelText, confirmDialog, injected, isSenior, isStaff, moderationBadge, openBindEmail, openDialog, platform, QUESTION_LABELS, recall, refreshPlatform, requireUser, reviewCount, reviewVerdict, riskLabels, ROLE_LABELS, sameControl, setFaces, statusBadge, toast, unsaved, updateRememberedReviewWork, working } from './platform.js';
 import { effortOptions, onWorkFieldChange, readWorkFields, workFieldsHtml } from './work-fields.js';
 import { WORK_ACTIONS, openWorkManagement, withdrawWork } from './work-management.js';
 import { CATEGORIES, TEMPLATE_LABELS, benchmarkTask, categoryLabel, categoryOf, domainsOf, subcategoriesOf, subcategoryOf } from './categories.js';
@@ -36,6 +36,39 @@ const accountKey = () => `${accountVersion()}:${platform.user?.id ?? ''}:${platf
 const ACTIONS = { ...WORK_ACTIONS,
   'question-create': '发起题目', 'question-review': '审核题目', 'question-edit': '编辑题目', 'question-resubmit': '重新提交题目', 'question-delete': '删除题目',
   role: '调整角色' };
+
+// A redraw keeps the focus on the same control, or, once that is gone, on the button at the same spot of
+// the list: the next question of a queue has the button just used ready. A search keeps its caret.
+function keepFocus(root, draw) {
+  const at = root.contains(document.activeElement) ? document.activeElement : null;
+  const spot = spotOf(root, at);
+  const caret = at?.matches('[type="search"]') ? [at.selectionStart, at.selectionEnd] : null;
+  draw();
+  if (!at) return;
+  const next = sameControl(at, root) ?? atSpot(root, spot);
+  next?.focus({ preventScroll: true });
+  if (caret) next?.setSelectionRange(...caret);
+}
+const rowButtons = (row) => $$('.actions :is(button, a)', row);
+function spotOf(root, el) {
+  const row = el?.closest('article');
+  return row ? { row: $$('article', root).indexOf(row), button: rowButtons(row).indexOf(el.closest('button, a')) } : null;
+}
+function atSpot(root, spot) {
+  const rows = spot ? $$('article', root) : [], buttons = rows.length ? rowButtons(rows[Math.min(spot.row, rows.length - 1)]) : [];
+  return buttons[spot?.button] ?? buttons[0];
+}
+// On a narrow screen a row of tabs scrolls: keep the current one in view without moving the page. The
+// next frame has the labels in the reader's language, whose widths differ.
+const showCurrentTabs = (root) => requestAnimationFrame(() => $$('.section-nav, .review-nav', root).forEach((row) => {
+  const tab = $('[aria-current]', row);
+  if (tab && row.scrollWidth > row.clientWidth) row.scrollLeft += tab.getBoundingClientRect().left - row.getBoundingClientRect().left - (row.clientWidth - tab.offsetWidth) / 2;
+}));
+// A new page of a list starts at its top, and so does the focus when the button that turned it is gone.
+function showTop(list) {
+  if (list?.getBoundingClientRect().top < 0) list.scrollIntoView({ block: 'start' });
+  if (document.activeElement === document.body) $('article :is(a, button)', list ?? undefined)?.focus({ preventScroll: true });
+}
 
 export function mount(root, ctx) {
   if (ctx.route === 'review') return review(root, ctx);
@@ -97,14 +130,14 @@ function contentNote(w) {
     m.categories?.length ? `<span>类别：</span>${riskLabels(m.categories).map((label) => `<span>${esc(label)}</span>`).join(' · ')}` : '',
     m.error ? `<span>错误：</span><span data-i18n-ignore>${esc(m.error)}</span>` : ''].filter(Boolean);
   const text = parts.join(' · ') || (m.status === 'pending' ? '<span>自动审核进行中</span>' : '');
-  return text ? `<p class="result-reason">${icon(m.status === 'rejected' ? 'alert' : 'guide')}${text}</p>` : '';
+  return text ? `<p class="result-reason${m.status === 'rejected' ? ' is-issue' : ''}">${icon(m.status === 'rejected' ? 'alert' : 'guide')}<span>${text}</span></p>` : '';
 }
 function heldNote(kind, item) {
   const status = item.moderation?.status;
   const hint = HELD[kind][status];
   if (!hint) return '';
   const reason = status === 'rejected' && item.moderation.reason ? `<span>原因：</span><span data-i18n-ignore>${esc(item.moderation.reason)}</span>` : '';
-  return `<p class="result-reason">${icon(status === 'rejected' ? 'alert' : 'clock')}<span>${esc(hint)}</span>${reason}</p>`;
+  return `<p class="result-reason${status === 'rejected' ? ' is-issue' : ''}">${icon(status === 'rejected' ? 'alert' : 'clock')}<span>${esc(hint)}</span>${reason}</p>`;
 }
 
 // Where an upload stands for its author: the stages it passes, where it is, and what that means.
@@ -162,6 +195,13 @@ const FACE_ACTIONS = {
   restore: ['恢复公开', { show_gallery: true, show_arena: true }, '已恢复公开'],
   hide: ['撤下', { show_gallery: false, show_arena: false }, '已撤下'],
 };
+// Switches where one work shows. again(faces) runs the switch from the 撤销 of the message.
+async function switchFace(w, faces, message, again) {
+  const before = { show_gallery: galleryOn(w), show_arena: Boolean(w.show_arena ?? ['show1', 'both'].includes(w.audience)) };
+  const { work } = await setFaces(w.task, w.id, faces);
+  toast(message, again && { action: '撤销', onAction: () => again(before) });
+  return work;
+}
 // Ids repeat across tasks, so every work is keyed by task/id.
 const pickId = (w) => `${w.task}/${w.id}`;
 const faceButton = (w, action, primary = false) => `<button class="btn sm${primary ? ' primary' : ''}" data-face="${action}" data-work="${esc(pickId(w))}">${FACE_ACTIONS[action][0]}</button>`;
@@ -217,10 +257,10 @@ function workRow(ctx, w, { bucket = null, questions = [], picked } = {}) {
       <h3><a href="${href}"${hidden ? ' target="_blank" rel="noopener"' : ''} data-i18n-ignore>${esc(w.title)}</a></h3>
       <p class="work-meta"><span data-i18n-ignore>${esc(task?.title ?? questions.find((q) => q.id === w.task)?.title ?? w.task)}</span>${variant ? ` · <span data-i18n-ignore>${esc(variant.label)}</span>` : ''}${ctx.sourceLine(w) ? ` · ${sourceHtml(ctx, w)}` : w.tool ? ` · 作者原始声明：<span data-i18n-ignore>${esc(w.tool)}</span>` : ''}${w.addedAt ? ` · ${dateHtml(w.addedAt)}` : ''}${admin ? ` · ${publisherHtml(ctx, w)}` : ''}</p>
       ${mine
-        ? `${stageTrack(mine.stages, mine.current, { row: true, compact: true, failed: mine.failed })}<p class="result-reason">${icon(mine.failed ? 'alert' : mine.group === 'verified' ? 'check' : 'clock')}<span>${mine.noteHtml ?? esc(mine.note)}</span></p>`
-        : `${contentNote(w) || (bucket === 'rejected' ? `<p class="result-reason">${icon('alert')}<span>所属题目未通过审核，作品不会公开。</span></p>` : '')}
-      ${['verified', 'off'].includes(bucket) ? `<p class="result-reason">${icon(bucket === 'off' ? 'alert' : 'check')}<span>${doneHtml(w)}</span></p>` : ''}
-      ${w.reason ? `<p class="result-reason">${icon('alert')}<span data-i18n-ignore>${esc(w.reason)}</span></p>` : ''}`}
+        ? `${mine.group === 'verified' ? '' : stageTrack(mine.stages, mine.current, { row: true, compact: true, failed: mine.failed })}<p class="result-reason${mine.failed ? ' is-issue' : ''}">${icon(mine.failed ? 'alert' : mine.group === 'verified' ? 'check' : 'clock')}<span>${mine.noteHtml ?? esc(mine.note)}</span></p>`
+        : `${contentNote(w) || (bucket === 'rejected' ? `<p class="result-reason is-issue">${icon('alert')}<span>所属题目未通过审核，作品不会公开。</span></p>` : '')}
+      ${['verified', 'off'].includes(bucket) ? `<p class="result-reason${bucket === 'off' ? ' is-issue' : ''}">${icon(bucket === 'off' ? 'alert' : 'check')}<span>${doneHtml(w)}</span></p>` : ''}
+      ${w.reason ? `<p class="result-reason is-issue">${icon('alert')}<span data-i18n-ignore>${esc(w.reason)}</span></p>` : ''}`}
     </div>
     <div class="work-side">
       ${reactionSummary(w)}
@@ -237,8 +277,10 @@ function workRow(ctx, w, { bucket = null, questions = [], picked } = {}) {
 function editWork(ctx, w) {
   const owner = accountKey();
   const task = ctx.DATA.tasks.find((t) => t.id === w.task);
+  let edited = () => '';
   const sheet = openDialog({
     accountBound: true,
+    confirmClose: () => edited(),
     title: '编辑作品信息',
     className: 'edit-work-sheet',
     body: `<form class="submit-form" data-edit-form novalidate>
@@ -249,6 +291,7 @@ function editWork(ctx, w) {
     </form>`,
   });
   const form = $('[data-edit-form]', sheet.el);
+  edited = unsaved(form, '作品信息还没有保存，关闭后这些改动会丢失。');
   form.addEventListener('change', (e) => onWorkFieldChange(form, e.target));
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -258,7 +301,7 @@ function editWork(ctx, w) {
     if (!body) return void (error.textContent = problem);
     const button = $('[type="submit"]', form);
     if (button.disabled || owner !== accountKey()) return;
-    button.disabled = true;
+    const ready = working(button);
     try {
       await api(`works/${encodeURIComponent(w.task)}/${encodeURIComponent(w.id)}`, { method: 'PATCH', body });
       if (owner !== accountKey()) return;
@@ -267,7 +310,7 @@ function editWork(ctx, w) {
       await refreshPlatform('edit');
     } catch (err) {
       error.textContent = err.message;
-      button.disabled = false;
+      ready();
     }
   });
 }
@@ -291,7 +334,7 @@ async function removeWork(w) {
     await refreshPlatform('delete');
     return true;
   } catch (error) {
-    toast(error.message);
+    toast(error.message, { error: true });
     return false;
   }
 }
@@ -323,7 +366,7 @@ function questionRow(ctx, question) {
     <span class="submission-question-mark" aria-hidden="true">${icon('text')}</span>
     <div class="submission-question-body"><h3>${hidden ? `<span data-i18n-ignore>${esc(question.title)}</span>` : `<a href="#/${esc(question.id)}" data-i18n-ignore>${esc(question.title)}</a>`}${moderationBadge(m, HELD.question[m.status], QUESTION_LABELS)}${again ? `<span class="badge">第 ${m.round} 次提交</span>` : ''}</h3>
       <p class="summary" data-i18n-ignore>${esc(question.summary)}</p>
-      <p class="work-meta">${[categoryLabel(question.category), subcategoryOf(question), ...(subcategoryOf(question) === 'PDF' ? [TEMPLATE_LABELS.pdf] : []), ...domainsOf(question)].filter(Boolean).map((label) => `<span>${esc(label)}</span>`).join(' · ')}<span>${esc(question.date)}${hidden ? '' : ` · ${works} 件作品`}</span></p>
+      <p class="work-meta">${[categoryLabel(question.category), subcategoryOf(question), ...(subcategoryOf(question) === 'PDF' ? [TEMPLATE_LABELS.pdf] : []), ...domainsOf(question)].filter(Boolean).map((label) => `<span>${esc(label)}</span>`).join('')}${dateHtml(question.date)}${hidden ? '' : `<span>${works} 件作品</span>`}</p>
       ${note}
     </div><div class="actions">${hidden ? '' : `<a class="btn sm" href="#/${esc(question.id)}">查看题目${icon('next')}</a>`}${resubmit ? `<a class="btn sm primary" href="#/new/${encodeURIComponent(question.id)}">修改后重新提交${icon('next')}</a>` : ''}${works && !hidden ? '' : `<button class="icon-btn" data-delete-question="${esc(question.id)}" title="删除题目" aria-label="删除「${esc(question.title)}」">${icon('trash')}</button>`}</div>
   </article>`;
@@ -346,7 +389,7 @@ async function removeQuestion(question) {
     await refreshPlatform('question');
     return true;
   } catch (error) {
-    toast(error.message);
+    toast(error.message, { error: true });
     return false;
   }
 }
@@ -370,7 +413,7 @@ function activityCalendar(activity) {
     }).join('');
     weeks.push(`<div class="activity-week"><span class="activity-month">${monthLabel}</span>${cells}</div>`);
   }
-  return `<div class="activity-scroll"><div class="activity-calendar" role="img" aria-label="${activity.from} 至 ${activity.to}，${activity.activeDays} 天活跃，共 ${activity.total} 次参与。日期按北京时间统计。">
+  return `<div class="activity-scroll" tabindex="0" role="group" aria-labelledby="activity-title"><div class="activity-calendar" role="img" aria-label="${activity.from} 至 ${activity.to}，${activity.activeDays} 天活跃，共 ${activity.total} 次参与。日期按北京时间统计。">
     <div class="activity-week activity-weekdays"><span></span><span>一</span><span></span><span>三</span><span></span><span>五</span><span></span><span>日</span></div>${weeks.join('')}
   </div></div>`;
 }
@@ -382,13 +425,13 @@ function levelLine(user) {
   const badge = `<span class="sr">等级 ${levelKey(user)}</span>${levelBadge(levelKey(user))}`;
   if (level === 0) {
     const doing = platform.qualification;
-    return `<p class="profile-level">${badge} · <span>你的选择计入大众榜。通过资格考试可升为 Lv1：可以发起题目，选择也计入精选榜。</span> <a class="btn sm" href="#/exam">${doing ? `继续考试 ${doing.activeAnswered}/${doing.questionCount}` : '去考试'}${icon('right')}</a></p>`;
+    return `<p class="profile-level"><span>${badge}</span><span>你的选择计入大众榜。通过资格考试可升为 Lv1：可以发起题目，选择也计入精选榜。</span> <a class="btn sm" href="#/exam">${doing ? `继续考试 ${doing.activeAnswered}/${doing.questionCount}` : '去考试'}${icon('right')}</a></p>`;
   }
   if (level === 1) {
     const how = user.levelSource === 'exam' ? `<span>通过资格考试</span>` : user.levelSource === 'admin' ? '<span>由管理员设为 Lv1</span>' : '';
-    return `<p class="profile-level">${badge}${how ? ` · ${since ? `${since} ` : ''}${how}` : ''} · <span>选择计入大众榜与精选榜</span></p>`;
+    return `<p class="profile-level"><span>${badge}</span>${how ? `<span>${since ? `${since} ` : ''}${how}</span>` : ''}<span>选择计入大众榜与精选榜</span></p>`;
   }
-  return `<p class="profile-level">${badge}</p>`;
+  return `<p class="profile-level"><span>${badge}</span></p>`;
 }
 
 function profileOverview(state) {
@@ -453,8 +496,7 @@ function pickAvatar() {
     const save = e.target.closest('[data-avatar-save]');
     if (!save) return;
     if (chosen === platform.user?.avatar) return sheet.close();
-    save.disabled = true;
-    save.textContent = '保存中…';
+    const ready = working(save);
     try {
       await api('me', { method: 'PATCH', body: { avatar: chosen } });
       if (owner !== accountKey()) return;
@@ -465,8 +507,7 @@ function pickAvatar() {
       const line = $('[data-avatar-error]', sheet.el);
       line.textContent = error.message;
       line.hidden = false;
-      save.disabled = false;
-      save.textContent = '使用这个头像';
+      ready();
     }
   });
 }
@@ -622,8 +663,7 @@ function mine(root, ctx) {
     const errorLine = form.querySelector('[data-profile-error]');
     if (button.disabled) return;
     const owner = accountKey();
-    button.disabled = true;
-    button.textContent = '保存中…';
+    const ready = working(button);
     errorLine.hidden = true;
     try {
       await api('me', { method: 'PATCH', body: { nickname: new FormData(form).get('nickname') } });
@@ -634,8 +674,7 @@ function mine(root, ctx) {
     } catch (error) {
       errorLine.textContent = error.message;
       errorLine.hidden = false;
-      button.disabled = false;
-      button.textContent = '保存';
+      ready();
     }
   };
   root.onclick = async (e) => {
@@ -739,8 +778,8 @@ function reviewQuestionRow(ctx, q, picked) {
     <span class="submission-question-mark" aria-hidden="true">${icon('text')}</span>
     <div class="submission-question-body"><h3>${shown ? `<a href="#/${esc(q.id)}" data-i18n-ignore><span data-i18n-ignore>${esc(q.title)}</span></a>` : `<span data-i18n-ignore><span data-i18n-ignore>${esc(q.title)}</span></span>`}${moderationBadge(q.moderation, '', QUESTION_LABELS)}${q.moderation?.previous ? `<span class="badge">重新提交 · 第 ${q.moderation.round} 次</span>` : ''}</h3>
       <p class="summary" data-i18n-ignore>${esc(q.summary)}</p>
-      <p class="work-meta">${publisherHtml(ctx, q)}<span>${esc(q.date)} · ${q.works ?? 0} 件作品</span>${q.category ? `<span>${esc(categoryLabel(q.category))}</span>` : ''}${subcategoryOf(q) ? `<span>${esc(subcategoryOf(q))}</span>` : ''}${subcategoryOf(q) === 'PDF' ? `<span>${esc(TEMPLATE_LABELS.pdf)}</span>` : ''}${domainsOf(q).map((d) => `<span>${esc(d)}</span>`).join('')}</p>
-      ${detail ? `<p class="result-reason">${icon(status === 'rejected' ? 'alert' : 'guide')}<span>${esc(detail)}</span></p>` : ''}
+      <p class="work-meta"><span>${publisherHtml(ctx, q)}</span>${dateHtml(q.date)}<span>${q.works ?? 0} 件作品</span>${q.category ? `<span>${esc(categoryLabel(q.category))}</span>` : ''}${subcategoryOf(q) ? `<span>${esc(subcategoryOf(q))}</span>` : ''}${subcategoryOf(q) === 'PDF' ? `<span>${esc(TEMPLATE_LABELS.pdf)}</span>` : ''}${domainsOf(q).map((d) => `<span>${esc(d)}</span>`).join('')}</p>
+      ${detail ? `<p class="result-reason${status === 'rejected' ? ' is-issue' : ''}">${icon(status === 'rejected' ? 'alert' : 'guide')}<span>${esc(detail)}</span></p>` : ''}
       ${resubmission(q)}
       ${samples.length ? `<ul class="question-samples">${samples.map(sampleRow).join('')}</ul>` : shown ? '' : '<p class="result-reason"><span>没有附带示例结果。</span></p>'}
       ${referenceSheet(q.references, { key: q.id, credit: q.referenceCredit })}
@@ -766,14 +805,14 @@ function catalogRow(ctx, q, buckets) {
   const shown = questionShown(q), waiting = questionWaiting(q);
   const pool = platform.arena[q.id];
   const counts = [['已公开', n('verified')], ['待处理', n('content', 'auto', 'unverified')], ['存疑', n('questioned')], ['已撤下', n('off')]]
-    .filter(([, k]) => k).map(([text, k]) => `${text} ${k}`);
+    .filter(([, k]) => k).map(([text, k]) => `<span>${text} ${k}</span>`).join('');
   return `<article class="submission-question review-question">
     <span class="submission-question-mark" aria-hidden="true">${icon('text')}</span>
     <div class="submission-question-body"><h3>${shown ? `<a href="#/${esc(q.id)}" data-i18n-ignore><span data-i18n-ignore>${esc(q.title)}</span></a>` : `<span data-i18n-ignore><span data-i18n-ignore>${esc(q.title)}</span></span>`}${shown ? '' : `<span class="status status-${waiting ? 'unverified' : 'questioned'}">${icon(waiting ? 'clock' : 'alert')}${waiting ? '待审核' : '未公开'}</span>`}${shown && !q.acceptsUploads ? '<span class="badge">不收投稿</span>' : ''}</h3>
       <p class="summary" data-i18n-ignore>${esc(q.summary)}</p>
-      <p class="work-meta">${publisherHtml(ctx, q)}${q.date ? `<span>${esc(q.date)}</span>` : ''}${q.category ? `<span>${esc(categoryLabel(q.category))}</span>` : ''}${subcategoryOf(q) ? `<span>${esc(subcategoryOf(q))}</span>` : ''}${subcategoryOf(q) === 'PDF' ? `<span>${esc(TEMPLATE_LABELS.pdf)}</span>` : ''}${domainsOf(q).map((d) => `<span>${esc(d)}</span>`).join('')}</p>
-      <p class="work-meta">${q.works ?? buckets.length} 件作品${counts.length ? ` · ${counts.join(' · ')}` : ''}${shown ? `<span>盲评池 ${pool?.works ?? 0} 件 · ${pool?.entries ?? 0} 个配置</span>` : ''}</p>
-      ${q.moderation?.status === 'rejected' && q.moderation.reason ? `<p class="result-reason">${icon('alert')}<span><span data-i18n-ignore>${esc(q.moderation.reason)}</span></span></p>` : ''}
+      <p class="work-meta"><span>${publisherHtml(ctx, q)}</span>${q.date ? dateHtml(q.date) : ''}${q.category ? `<span>${esc(categoryLabel(q.category))}</span>` : ''}${subcategoryOf(q) ? `<span>${esc(subcategoryOf(q))}</span>` : ''}${subcategoryOf(q) === 'PDF' ? `<span>${esc(TEMPLATE_LABELS.pdf)}</span>` : ''}${domainsOf(q).map((d) => `<span>${esc(d)}</span>`).join('')}</p>
+      <p class="work-meta"><span>${q.works ?? buckets.length} 件作品</span>${counts}${shown ? `<span>盲评池 ${pool?.works ?? 0} 件 · ${pool?.entries ?? 0} 个配置</span>` : ''}</p>
+      ${q.moderation?.status === 'rejected' && q.moderation.reason ? `<p class="result-reason is-issue">${icon('alert')}<span><span data-i18n-ignore>${esc(q.moderation.reason)}</span></span></p>` : ''}
     </div>
     <div class="actions">
       <a class="btn sm" href="#/review/works?task=${encodeURIComponent(q.id)}">本题作品</a>
@@ -834,6 +873,7 @@ function decideQuestion(q, status, current = () => true) {
     let saved = false;
     const sheet = openDialog({
       accountBound: true,
+      confirmClose: () => $('textarea', sheet.el).value.trim() && '写好的理由还没有提交，关闭后会丢失。',
       title: status === 'approved' ? '通过这道题？' : '拒绝这道题',
       className: status === 'approved' ? 'edit-work-sheet' : 'confirm-sheet',
       onClose: () => resolve(saved),
@@ -861,7 +901,7 @@ function decideQuestion(q, status, current = () => true) {
       if (status === 'approved' && !domains.length) { error.textContent = '请选择所属领域'; return; }
       const button = $('[type="submit"]', form);
       if (button.disabled || owner !== accountKey()) return;
-      button.disabled = true;
+      const ready = working(button, '提交中…');
       try {
         const templates = pdfTemplates(q, category, subcategory);
         await api(`questions/${encodeURIComponent(q.id)}/moderation`, {
@@ -875,7 +915,7 @@ function decideQuestion(q, status, current = () => true) {
         if (owner === accountKey() && current()) toast(status === 'approved' ? '题目已通过' : '题目已拒绝');
       } catch (err) {
         error.textContent = err.message;
-        button.disabled = false;
+        ready();
       }
     });
   });
@@ -892,9 +932,10 @@ function editQuestion(q, works = [], current = () => true) {
   const refs = !locked && referencesEnabled() ? referenceEditor({ refs: q.references ?? [], credit: q.referenceCredit ?? '',
     prompt: () => $('[data-q-edit-form] [name="prompt"]')?.value ?? '' }) : null;
   return new Promise((resolve) => {
-    let saved = false;
+    let saved = false, edited = () => '';
     const sheet = openDialog({
       accountBound: true,
+      confirmClose: () => edited() || refs?.changed() && '题目的改动还没有保存，关闭后会丢失。',
       title: '编辑题目',
       className: 'edit-work-sheet',
       onClose: () => { refs?.destroy(); resolve(saved); },
@@ -914,6 +955,7 @@ function editQuestion(q, works = [], current = () => true) {
     const form = $('[data-q-edit-form]', sheet.el);
     bindQuestionCategoryForm(form);
     refs?.mount($('[data-ref-host]', form));
+    edited = unsaved(form, '题目的改动还没有保存，关闭后会丢失。');
     form.prompt.addEventListener('input', () => refs?.advise());
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -942,7 +984,7 @@ function editQuestion(q, works = [], current = () => true) {
       if (!Object.keys(body).length) return sheet.close();
       const button = $('[type="submit"]', form);
       if (button.disabled || owner !== accountKey()) return;
-      button.disabled = true;
+      const ready = working(button);
       try {
         await api(`admin/questions/${encodeURIComponent(q.id)}/meta`, { method: 'POST', body });
         saved = true;
@@ -951,7 +993,7 @@ function editQuestion(q, works = [], current = () => true) {
         if (owner === accountKey() && current()) toast(`已保存：${body.title ?? q.title}`);
       } catch (err) {
         error.textContent = err.message;
-        button.disabled = false;
+        ready();
       }
     });
   });
@@ -1050,6 +1092,19 @@ function review(root, ctx) {
   const detailQuestions = new Map();
   const questionContext = () => [...new Map([...state.questionChoices, ...state.questions, ...detailQuestions.values()].map((q) => [q.id, q])).values()];
   const current = () => active && owner === accountKey() && isStaff();
+  // A decision redraws this list at once. The public catalog, which is far larger, is read again when
+  // the reviewer pauses or leaves, so working through a queue does not read it once per item.
+  let staleTimer = 0, stale = '';
+  function later(reason) { stale = reason; clearTimeout(staleTimer); staleTimer = setTimeout(catchUp, 5000); }
+  function catchUp() {
+    clearTimeout(staleTimer);
+    const reason = stale;
+    stale = '';
+    if (reason && owner === accountKey()) void refreshPlatform(reason);
+  }
+  // The button last used: a decision that takes its row off the list hands the focus to the next row.
+  let place = null;
+  const focusPlace = () => { if (document.activeElement === document.body) atSpot(root, place)?.focus({ preventScroll: true }); };
   function cancelDetail() { detailRequest++; detailController?.abort(); detailController = null; detailPromise = null; detailPath = ''; openingDetail = ''; }
   function cancelLoad(cancelDetails = true) {
     request++; controller?.abort(); controller = null; loadingRequest = null;
@@ -1065,6 +1120,7 @@ function review(root, ctx) {
     if (!results || state.works === null) return draw();
     const chips = root.querySelector(`[data-${key}-chips]`);
     chips.innerHTML = key === 'member' ? memberChips(state.members) : key === 'managed' ? managedChips() : catalogChips();
+    results.ariaBusy = null;
     results.innerHTML = state.error ? failureHtml(false)
       : key === 'member' ? memberResults(state.members) + pagination(state.members.list, 'members') : key === 'managed' ? managedResults() : catalogResults();
     const heading = root.querySelector('.work-manage-heading h3 span');
@@ -1086,7 +1142,9 @@ function review(root, ctx) {
     const timer = setTimeout(() => { timedOut = true; reading.abort(); }, 15000);
     const before = JSON.stringify(state);
     const results = partial && root.querySelector(`[data-${state.tab === 'members' ? 'member' : state.tab === 'works' ? 'managed' : 'catalog'}-results]`);
-    if (results) results.innerHTML = '<p class="muted">正在载入…</p>';
+    // The rows stay, dimmed, until the new ones are here.
+    const waiting = results || replace && !preserveDetail && root.querySelector('[data-review-list]');
+    if (waiting) waiting.ariaBusy = 'true';
     loadingRequest = (async () => {
       try {
         let data = await apiRemembered(path, { signal: reading.signal });
@@ -1111,7 +1169,7 @@ function review(root, ctx) {
         if (version === request) { controller = null; loadingRequest = null; }
       }
       if (!current() || version !== request) return;
-      if (!arriving || JSON.stringify(state) !== before) partial ? paintResults() : draw();
+      if (!arriving || JSON.stringify(state) !== before) partial ? keepFocus(root, paintResults) : draw();
       ctx.settleImages();
       if (advance) {
         const { bucket, doneKey } = advance;
@@ -1134,7 +1192,7 @@ function review(root, ctx) {
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; reading.abort(); }, 15000);
     detailPromise = api(path, { signal: reading.signal }).then((data) => current() && version === detailRequest ? data : null, (error) => {
-      if (current() && version === detailRequest) toast(timedOut ? '详情加载超时，请重试。' : error.message);
+      if (current() && version === detailRequest) toast(timedOut ? '详情加载超时，请重试。' : error.message, { error: true });
       return null;
     }).finally(() => {
       clearTimeout(timer);
@@ -1244,7 +1302,8 @@ function review(root, ctx) {
     rememberPreferences();
     return load(false, true, true);
   }
-  function draw() {
+  const draw = () => keepFocus(root, render);
+  function render() {
     clearTimeout(searchTimer);
     if (!platform.user) return signedOut(root, ctx, '请先登录管理员账号');
     if (!isStaff()) {
@@ -1298,7 +1357,7 @@ function review(root, ctx) {
       list = `${waiting ? `${bulk}<div class="work-list">${waiting}</div>${pagination(queue('content'), 'content')}` : empty(REVIEW_EMPTY.content)}
         ${auto ? `<h3 class="review-subhead">自动审核中 · ${state.autoTotal}<small>完成后会自动转入「作品核验」或回到这里，也可以提前人工审核</small></h3><div class="work-list is-muted">${auto}</div>${pagination(queue('auto'), 'auto')}` : ''}`;
     } else if (tab === 'done') {
-      const chips = `<div class="chips review-filters">${Object.entries(DONE_FILTERS).map(([id, text]) => `<button class="chip${id === state.filter ? ' on' : ''}" type="button" data-filter="${id}" aria-pressed="${id === state.filter}"><span>${text}</span> · ${filterCount(id)}</button>`).join('')}</div>`;
+      const chips = `<div class="chips work-filters">${Object.entries(DONE_FILTERS).map(([id, text]) => `<button class="chip" type="button" data-filter="${id}" aria-pressed="${id === state.filter}">${text}<span>${filterCount(id)}</span></button>`).join('')}</div>`;
       const shown = rows('done');
       list = `${chips}${shown ? `${bulk}<div class="work-list">${shown}</div>${pagination(queue('done'))}` : empty(state.filter === 'all' ? '还没有核验过的作品' : `没有${DONE_FILTERS[state.filter]}的作品`)}`;
     } else {
@@ -1321,12 +1380,10 @@ function review(root, ctx) {
         <nav class="review-nav" aria-label="审核分类">${groups.map((group) => group.join('')).join('<span class="review-nav-divider" aria-hidden="true"></span>')}</nav>
         <p class="review-hint">${REVIEW_SUMMARY[tab]}</p>
         ${failureHtml(state.works === null)}
-        ${state.works === null ? state.error ? '' : '<p class="muted review-loading">正在载入…</p>' : list}
+        ${state.works === null ? state.error ? '' : '<p class="muted review-loading">正在载入…</p>' : `<div data-review-list>${list}</div>`}
       </section>
     ${ctx.pageEnd()}`;
-    // On a narrow screen the tab row scrolls; keep the current tab in view without moving the page.
-    const tabRow = root.querySelector('.review-nav'), currentTab = tabRow?.querySelector('[aria-current]');
-    if (currentTab && tabRow.scrollWidth > tabRow.clientWidth) tabRow.scrollLeft = currentTab.offsetLeft - (tabRow.clientWidth - currentTab.offsetWidth) / 2;
+    showCurrentTabs(root);
     setPageTitle(['审核', ctx.DATA.title]);
     syncBulk();
     rememberPreferences();
@@ -1348,6 +1405,7 @@ function review(root, ctx) {
   const nextIn = (bucket, doneKey) => () => {
     if (!active || owner !== accountKey()) return '';
     const next = queue(bucket).find((w) => pickId(w) !== doneKey && canDecide(w));
+    focusPlace();
     if (next) { open(next, bucket); return ''; }
     if ((state.counts?.[bucket] ?? 0) > 0) {
       advance = { bucket, doneKey };
@@ -1371,6 +1429,12 @@ function review(root, ctx) {
     }
     draw();
   }
+  const removedWork = (key) => () => {
+    cancelLoad();
+    state.works = state.works?.filter((w) => pickId(w) !== key) ?? null;
+    draw();
+    focusPlace();
+  };
   // bucket: the queue the work was opened from; a verdict there opens that queue's next work.
   async function open(work, bucket = null) {
     const key = pickId(work);
@@ -1381,42 +1445,39 @@ function review(root, ctx) {
       if (!data || !current() || openingDetail !== key) return;
       if (data.question) detailQuestions.set(data.question.id, data.question);
       const full = mergeWork(data.work), questions = questionContext();
-      openWorkManagement(ctx, full, { questions, audit: data.audit ?? [], onChanged: changedWork, onRemoved: cancelLoad,
+      openWorkManagement(ctx, full, { questions, audit: data.audit ?? [], onChanged: changedWork, onRemoved: removedWork(key), refresh: later,
         onDecided: ['content', 'unverified'].includes(bucket) ? nextIn(bucket, key) : undefined });
     } finally { if (openingDetail === key) openingDetail = ''; }
   }
   // One face switch for a row, or for every selected row of the decided list (all or none).
   let switchingFaces = false;
-  async function switchFaces(action, works) {
+  async function switchFaces([label, faces, done], works, undoable = true) {
     if (!works.length || switchingFaces) return;
     if (works.some((w) => !canDecide(w))) return toast('需要管理员权限');
-    const [label, faces, done] = FACE_ACTIONS[action];
     switchingFaces = true;
     try {
       if (works.length > 1 && !(await confirmDialog({ accountBound: true, title: `${label} ${works.length} 件？`, message: works.map((w) => `「${w.title}」`).join('、'), confirm: label }))) return;
-      if (!active || owner !== accountKey()) return;
-      if (works.length > 1) await api('admin/works/batch-face-settings', { method: 'POST', body: { works: works.map(({ task, id }) => ({ task, id })), ...faces } });
-      else {
-        const { work } = await setFaces(works[0].task, works[0].id, faces);
-        if (owner === accountKey()) {
-          Object.assign(works[0], work);
-          updateRememberedReviewWork(works[0]);
-        }
+      if (!active && works.length > 1 || owner !== accountKey()) return;
+      if (works.length > 1) {
+        await api('admin/works/batch-face-settings', { method: 'POST', body: { works: works.map(({ task, id }) => ({ task, id })), ...faces } });
+        if (owner !== accountKey()) return;
+        toast(`${works.length} 件${done}`);
+        if (active) { state.picked.clear(); void load(false, true, false, true); }
+      } else {
+        const work = await switchFace(works[0], faces, `${done}：${works[0].title}`,
+          undoable && ((before) => switchFaces(['', before, '已撤销'], [{ ...works[0], ...before }], false)));
+        if (owner !== accountKey()) return;
+        const changed = Object.assign({ ...works[0] }, work);
+        updateRememberedReviewWork(changed);
+        changedWork(changed);
       }
-      if (owner !== accountKey()) return;
-      cancelLoad();
-      if (!active) { await refreshPlatform('review'); return; }
-      state.picked.clear();
-      toast(works.length > 1 ? `${works.length} 件${done}` : `${done}：${works[0].title}`);
-      await refreshPlatform('review');
+      later('review');
+      if (!active) catchUp();
     } catch (error) {
-      toast(error.message);
+      toast(error.message, { error: true });
     } finally {
       switchingFaces = false;
-      if (active && owner === accountKey()) {
-        syncBulk();
-        $$('[data-face]', root).forEach((button) => { button.disabled = false; });
-      }
+      if (active && owner === accountKey()) syncBulk();
     }
   }
   // One decision for every selected item of the current queue. The server decides each item on
@@ -1445,6 +1506,7 @@ function review(root, ctx) {
     const name = (item) => esc(item.title) + (tab === 'questions' ? '' : ` <span>${esc(item.modelName ?? '')}</span>`);
     const sheet = openDialog({
       accountBound: true,
+      confirmClose: () => $('textarea', sheet.el).value.trim() && '写好的理由还没有提交，关闭后会丢失。',
       title: `${label} ${items.length} ${unit}`,
       className: 'confirm-sheet bulk-sheet',
       body: `<form novalidate>
@@ -1478,14 +1540,14 @@ function review(root, ctx) {
         : { works: ready.map(({ task, id }) => ({ task, id })), status, reason, ...(Object.keys(meta).length ? { meta } : {}) };
       const button = $('[type="submit"]', form);
       if (button.disabled || owner !== accountKey()) return;
-      button.disabled = true;
+      const release = working(button, '提交中…');
       let results = [];
       try {
         if (ready.length) ({ results } = await api(path, { method: 'POST', body }));
         results.push(...incomplete);
       } catch (err) {
         error.textContent = err.status === 404 ? '后端暂不支持批量处理。' : err.message;
-        button.disabled = false;
+        release();
         return;
       }
       sheet.close();
@@ -1494,7 +1556,6 @@ function review(root, ctx) {
         return;
       }
       const failed = results.filter((r) => !r.ok);
-      cancelLoad();
       const resultKey = (r) => (tab === 'questions' ? r.id : `${r.task}/${r.id}`);
       state.picked = new Set(failed.map(resultKey));
       const succeeded = results.length - failed.length;
@@ -1511,7 +1572,8 @@ function review(root, ctx) {
       } else {
         toast(`${succeeded} ${unit}${done}`);
       }
-      await refreshPlatform(tab === 'questions' ? 'question' : 'review');
+      later(tab === 'questions' ? 'question' : 'review');
+      await load(false, true, false, true);
     });
   }
   // Question edits, decisions and deletions; returns false when the click is not one of them.
@@ -1541,14 +1603,24 @@ function review(root, ctx) {
         if (active && owner === accountKey()) toast('题目已删除');
       }
     } catch (err) {
-      if (active && owner === accountKey()) toast(err.message);
+      if (active && owner === accountKey()) toast(err.message, { error: true });
       return true;
     } finally {
       action.disabled = false;
     }
     if (owner !== accountKey()) return true;
-    cancelLoad();
-    await refreshPlatform('question');
+    later('question');
+    if (!active) { catchUp(); return true; }
+    if (state.tab === 'questions' && !edit) {
+      // The decided question leaves the queue at once; the next page of the queue follows.
+      state.questions = state.questions.filter((item) => item !== q);
+      state.total--;
+      if (state.counts) state.counts.questions = Math.max(0, state.counts.questions - 1);
+      draw();
+    }
+    focusPlace();
+    await load(false, true, state.tab === 'catalog', true);
+    focusPlace();
     return true;
   }
   function updateMembers() {
@@ -1585,8 +1657,10 @@ function review(root, ctx) {
     }
     syncBulk();
   };
-  // Typing in a management list redraws its results only, so the search keeps its focus.
+  // Typing in a management list redraws its results only, so the search keeps its focus. An input
+  // method's unfinished text is not searched.
   root.oninput = (e) => {
+    if (e.isComposing) return;
     const memberSearch = e.target.closest('[data-member-search]');
     if (memberSearch) {
       state.members.query = memberSearch.value.trim();
@@ -1607,7 +1681,9 @@ function review(root, ctx) {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(updateCatalog, 150);
   };
+  root.addEventListener?.('compositionend', root.oninput);
   root.onclick = async (e) => {
+    place = spotOf(root, e.target) ?? place;
     if (e.target.closest('[data-review-retry]')) {
       state.error = '';
       draw();
@@ -1619,7 +1695,8 @@ function review(root, ctx) {
       state.pages[paging.dataset.reviewPage] = Number(paging.dataset.page);
       state.picked.clear();
       rememberPreferences();
-      return load(false, true, ['members', 'works', 'catalog'].includes(state.tab));
+      await load(false, true, ['members', 'works', 'catalog'].includes(state.tab));
+      return showTop(root.querySelector('[data-review-list]'));
     }
     const managedFilter = e.target.closest('[data-managed-filter]');
     if (managedFilter) {
@@ -1647,7 +1724,7 @@ function review(root, ctx) {
     const manageMember = e.target.closest('[data-manage-member]');
     if (manageMember) {
       const member = state.members.list?.find((m) => m.id === manageMember.dataset.manageMember);
-      if (member) openMember(member, { audit: state.audit, onSaved: () => refreshPlatform('review') });
+      if (member) openMember(member, { audit: state.audit, onSaved: () => { later('review'); void load(false, true, true, true); } });
       return;
     }
     const manageWork = e.target.closest('[data-manage-work]');
@@ -1682,20 +1759,19 @@ function review(root, ctx) {
       return load(false, true);
     }
     const bulkFace = e.target.closest('[data-bulk-face]');
-    if (bulkFace) return switchFaces(bulkFace.dataset.bulkFace, (state.works ?? []).filter((w) => state.picked.has(pickId(w))));
+    if (bulkFace) return switchFaces(FACE_ACTIONS[bulkFace.dataset.bulkFace], (state.works ?? []).filter((w) => state.picked.has(pickId(w))));
     const face = e.target.closest('[data-face]');
     if (face) {
       const work = state.works?.find((w) => pickId(w) === face.dataset.work);
-      face.disabled = true;
-      return work && switchFaces(face.dataset.face, [work]);
+      return work && switchFaces(FACE_ACTIONS[face.dataset.face], [work]);
     }
     if (await questionAction(e)) return;
     const button = e.target.closest('[data-delete]');
     const work = button && state.works?.find((w) => pickId(w) === button.dataset.delete);
     if (!work) return;
     button.disabled = true;
-    try { await withdrawWork(work, Boolean(ctx.packagedWork(work.task, work.id)), { isCurrent: current, onRemoved: cancelLoad }); }
-    catch (error) { if (current()) toast(error.message); }
+    try { await withdrawWork(work, Boolean(ctx.packagedWork(work.task, work.id)), { isCurrent: current, onRemoved: removedWork(pickId(work)), refresh: later }); }
+    catch (error) { if (current()) toast(error.message, { error: true }); }
     finally { button.disabled = false; }
   };
   draw();
@@ -1704,9 +1780,13 @@ function review(root, ctx) {
     onPlatformChange(reason) {
       if (['activity', 'session', 'session-ready', 'stale'].includes(reason)) return;
       if (reason === 'reconnect' && !state.error && state.works !== null) return;
-      return load(false, true, false, reason === 'review');
+      return load(false, true, false, ['review', 'question', 'delete'].includes(reason));
     },
-    destroy() { rememberPreferences(); active = false; cancelLoad(); clearTimeout(searchTimer); root.onclick = null; root.onchange = null; root.oninput = null; } };
+    destroy() {
+      rememberPreferences(); active = false; cancelLoad(); clearTimeout(searchTimer); catchUp();
+      root.removeEventListener?.('compositionend', root.oninput);
+      root.onclick = null; root.onchange = null; root.oninput = null;
+    } };
 }
 
 // Unified user profile (#/u/<id>[/<tab>]) and fused personal center (#/me[/<tab>]) in guided-trial.
@@ -1728,15 +1808,15 @@ function publicLevelLine(u) {
   const trusted = u.trusted ? ' <span class="badge is-accent">可信成员</span>' : '';
   if (level === 1) {
     const how = u.levelSource === 'exam' ? '<span>通过资格考试</span>' : u.levelSource === 'admin' ? '<span>由管理员设为 Lv1</span>' : '';
-    return `<p class="profile-level">${badge}${trusted}${how ? ` · ${since ? `${since} ` : ''}${how}` : ''}</p>`;
+    return `<p class="profile-level"><span>${badge}</span>${trusted}${how ? `<span>${since ? `${since} ` : ''}${how}</span>` : ''}</p>`;
   }
-  return `<p class="profile-level">${badge}${trusted}</p>`;
+  return `<p class="profile-level"><span>${badge}</span>${trusted}</p>`;
 }
 
 function adminMemberSummary(m) {
   const { verified = 0, questioned = 0, pending = 0, rejected = 0 } = m.works ?? {};
   const total = verified + questioned + pending + rejected;
-  const parts = [`已核验 ${verified}`, questioned && `存疑 ${questioned}`, pending && `待审 ${pending}`, rejected && `拒绝 ${rejected}`].filter(Boolean).join(' · ');
+  const parts = [`已核验 ${verified}`, questioned && `存疑 ${questioned}`, pending && `待审 ${pending}`, rejected && `拒绝 ${rejected}`].filter(Boolean).map((text) => `<span>${text}</span>`).join(' · ');
   const examLine = m.exam?.passedAt ? `通过考试 · ${dateHtml(m.exam.passedAt)}`
     : m.exam?.attempts ? `${m.exam.attempts} 次 · 最高 ${m.exam.bestCorrect}/${m.exam.questionCount}` : '未参加';
   const quota = m.pendingLimit === null ? '不限' : `${m.pendingLimit} 件${m.trusted ? ' · 可信成员' : ''}`;
@@ -1748,7 +1828,7 @@ function adminMemberSummary(m) {
       <div><dt>登录账号</dt><dd data-i18n-ignore>@${esc(m.name)}${m.fixed ? ' · <span>服务器固定</span>' : ''}</dd></div>
       <div><dt>邮箱</dt><dd>${m.email ? `<span data-i18n-ignore>${esc(m.email)}</span> · <span>${m.emailVerified ? '已验证' : '未验证'}</span>` : '未绑定'}</dd></div>
       <div><dt>最近活跃</dt><dd>${m.lastSeenAt ? timeHtml(m.lastSeenAt) : '暂无活跃记录'}</dd></div>
-      <div><dt>投稿概览</dt><dd>${total} 件${parts ? ` · <span>${parts}</span>` : ''}</dd></div>
+      <div><dt>投稿概览</dt><dd><span>${total} 件</span>${total ? ` · ${parts}` : ''}</dd></div>
       ${(m.level ?? 0) < 2 ? `<div><dt>资格考试</dt><dd>${examLine}</dd></div>` : ''}
       <div><dt>待审额度</dt><dd>${quota}</dd></div>
     </dl>
@@ -1771,9 +1851,9 @@ function profileWorkRow(ctx, w, { staff = false, questions = [] } = {}) {
       <p class="result-model">${brandMark(model, 'brand-mark sm')}<b data-i18n-ignore>${esc(w.modelName)}</b>${w.effort ? `<span class="badge" data-i18n-ignore>${esc(w.effort)}</span>` : ''}${staff ? moderationBadge(w.moderation, HELD.work[w.moderation?.status]) : ''}${statusBadge(w.status, { always: true, reason: w.reason })}</p>
       <h3>${href ? `<a href="${href}"${inGallery ? '' : ' target="_blank" rel="noopener"'} data-i18n-ignore>${esc(w.title)}</a>` : `<span data-i18n-ignore>${esc(w.title)}</span>`}</h3>
       <p class="work-meta">${taskLink}${variant ? ` · <span data-i18n-ignore>${esc(variant.label)}</span>` : ''}${ctx.sourceLine(w) ? ` · ${sourceHtml(ctx, w)}` : w.tool ? ` · 作者原始声明：<span data-i18n-ignore>${esc(w.tool)}</span>` : ''}${w.addedAt ? ` · ${dateHtml(w.addedAt)}` : ''}</p>
-      ${staff ? `${contentNote(w) || (bucket === 'rejected' ? `<p class="result-reason">${icon('alert')}<span>所属题目未通过审核，作品不会公开。</span></p>` : '')}
-        ${['verified', 'off'].includes(bucket) ? `<p class="result-reason">${icon(bucket === 'off' ? 'alert' : 'check')}<span>${doneHtml(w)}</span></p>` : ''}` : ''}
-      ${w.reason ? `<p class="result-reason">${icon('alert')}<span data-i18n-ignore>${esc(w.reason)}</span></p>` : ''}
+      ${staff ? `${contentNote(w) || (bucket === 'rejected' ? `<p class="result-reason is-issue">${icon('alert')}<span>所属题目未通过审核，作品不会公开。</span></p>` : '')}
+        ${['verified', 'off'].includes(bucket) ? `<p class="result-reason${bucket === 'off' ? ' is-issue' : ''}">${icon(bucket === 'off' ? 'alert' : 'check')}<span>${doneHtml(w)}</span></p>` : ''}` : ''}
+      ${w.reason ? `<p class="result-reason is-issue">${icon('alert')}<span data-i18n-ignore>${esc(w.reason)}</span></p>` : ''}
     </div>
     <div class="work-side">
       ${reactionSummary(w)}
@@ -1790,8 +1870,8 @@ function profileQuestionRow(ctx, q, { canManage = false } = {}) {
     <div class="submission-question-body">
       <h3>${shown ? `<a href="#/${esc(q.id)}" data-i18n-ignore>${esc(q.title)}</a>` : `<span data-i18n-ignore>${esc(q.title)}</span>`}${canManage && !shown ? `<span class="status status-${waiting ? 'unverified' : 'questioned'}">${icon(waiting ? 'clock' : 'alert')}${waiting ? '待审核' : '未公开'}</span>` : ''}${shown && q.acceptsUploads === false ? '<span class="badge">不收投稿</span>' : ''}</h3>
       <p class="summary" data-i18n-ignore>${esc(q.summary)}</p>
-      <p class="work-meta">${[categoryLabel(q.category), subcategoryOf(q), ...(subcategoryOf(q) === 'PDF' ? [TEMPLATE_LABELS.pdf] : []), ...domainsOf(q)].filter(Boolean).map((label) => `<span>${esc(label)}</span>`).join(' · ')}<span>${q.date ? esc(q.date) : ''}${shown || canManage ? `${q.date ? ' · ' : ''}${worksCount} 件作品` : ''}${canManage && q.votes ? ` · ${q.votes} 票` : ''}</span></p>
-      ${canManage && q.moderation?.status === 'rejected' && q.moderation.reason ? `<p class="result-reason">${icon('alert')}<span data-i18n-ignore>${esc(q.moderation.reason)}</span></p>` : ''}
+      <p class="work-meta">${[categoryLabel(q.category), subcategoryOf(q), ...(subcategoryOf(q) === 'PDF' ? [TEMPLATE_LABELS.pdf] : []), ...domainsOf(q)].filter(Boolean).map((label) => `<span>${esc(label)}</span>`).join('')}${q.date ? dateHtml(q.date) : ''}${shown || canManage ? `<span>${worksCount} 件作品</span>` : ''}${canManage && q.votes ? `<span>${q.votes} 票</span>` : ''}</p>
+      ${canManage && q.moderation?.status === 'rejected' && q.moderation.reason ? `<p class="result-reason is-issue">${icon('alert')}<span data-i18n-ignore>${esc(q.moderation.reason)}</span></p>` : ''}
     </div>
     <div class="actions">
       ${canManage ? `<button class="btn sm" type="button" data-q-edit="${esc(q.id)}">编辑</button>
@@ -1804,6 +1884,13 @@ function profileQuestionRow(ctx, q, { canManage = false } = {}) {
   </article>`;
 }
 
+// The search, filter and page of each list, so coming back from a work returns to the same place. One
+// account's searches are never kept for the next.
+const profileLists = new Map();
+let profileListsOwner = '';
+// A short list needs no search.
+const SEARCH_FROM = 9;
+
 function userProfile(root, ctx, { userId, tab: rawTab, fromMe = false }) {
   const tab = Object.hasOwn(PROFILE_TABS, rawTab ?? '') ? rawTab : 'overview';
   let targetId = fromMe ? (platform.user?.id ?? '') : (userId ?? '');
@@ -1814,8 +1901,11 @@ function userProfile(root, ctx, { userId, tab: rawTab, fromMe = false }) {
     works: null, questions: null, total: 0, scopeTotal: 0, page: 1, pageSize: PROFILE_PAGE_SIZE,
     filterCounts: {}, error: '', notFound: false,
   };
-  const state = { owner: accountKey(), editing: false, filter: 'all', selfFilter: 'all', query: '', ...empty };
-  let active = true, request = 0, reading = null, reloadQueued = false, controller = null, searchTimer = null;
+  const state = { owner: accountKey(), editing: false, filter: 'all', query: '', shown: PROFILE_PAGE_SIZE, ...empty };
+  if (profileListsOwner !== state.owner) { profileLists.clear(); profileListsOwner = state.owner; }
+  const listKey = `${targetId}/${tab}`;
+  Object.assign(state, profileLists.get(listKey));
+  let active = true, request = 0, reading = null, reloadQueued = false, controller = null, searchTimer = null, listOnly = false;
   let detailRequest = 0, detailController = null, openingDetail = '';
 
   const isSelf = () => Boolean(platform.user && targetId && platform.user.id === targetId);
@@ -1823,9 +1913,12 @@ function userProfile(root, ctx, { userId, tab: rawTab, fromMe = false }) {
 
   function cancelDetail() { detailRequest++; detailController?.abort(); detailController = null; openingDetail = ''; }
 
+  // The server sends an author all of their works at once, with the stage of each: they are searched and
+  // filtered here. Every other list comes a page at a time.
+  const localList = () => tab === 'works' && isSelf() && !isStaff();
   function buildPath() {
     const params = new URLSearchParams({ view: tab });
-    if (tab === 'works' || tab === 'questions') {
+    if (tab === 'questions' || tab === 'works' && !localList()) {
       params.set('page', String(state.page));
       params.set('pageSize', String(PROFILE_PAGE_SIZE));
       if (state.filter && state.filter !== 'all') params.set('filter', state.filter);
@@ -1853,7 +1946,7 @@ function userProfile(root, ctx, { userId, tab: rawTab, fromMe = false }) {
     const version = ++request;
     if (state.owner !== accountKey()) {
       if (fromMe) targetId = platform.user?.id ?? '';
-      Object.assign(state, { owner: accountKey(), editing: false, filter: 'all', selfFilter: 'all', query: '', ...empty });
+      Object.assign(state, { owner: accountKey(), editing: false, filter: 'all', query: '', shown: PROFILE_PAGE_SIZE, ...empty });
       draw();
     }
     if (!targetId) {
@@ -1867,8 +1960,14 @@ function userProfile(root, ctx, { userId, tab: rawTab, fromMe = false }) {
     const timer = setTimeout(() => { timedOut = true; abort.abort(); }, 15000);
     const before = JSON.stringify(state);
     try {
-      const data = await api(buildPath(), { signal: abort.signal });
+      let data = await apiRemembered(buildPath(), { signal: abort.signal });
       if (!active || version !== request || owner !== accountKey()) return;
+      // The last row of the last page is gone: show the page before it.
+      if (data.page > 1 && !data[tab].length) {
+        state.page = Math.max(1, Math.ceil(data.total / PROFILE_PAGE_SIZE));
+        data = await apiRemembered(buildPath(), { signal: abort.signal });
+        if (!active || version !== request || owner !== accountKey()) return;
+      }
       Object.assign(state, data, { error: '', notFound: false });
       if (isSelf() && tab === 'overview' && data.email !== undefined) state.email = data.email;
     } catch (error) {
@@ -1883,8 +1982,28 @@ function userProfile(root, ctx, { userId, tab: rawTab, fromMe = false }) {
       clearTimeout(timer);
       if (controller === abort) controller = null;
     }
-    if (!state.editing && (state.error || state.notFound || JSON.stringify(state) !== before)) draw();
+    const partial = listOnly && !state.error && !state.notFound && root.querySelector('[data-profile-list]');
+    listOnly = false;
+    if (partial) paintList();
+    else if (!state.editing && (state.error || state.notFound || JSON.stringify(state) !== before)) draw();
     watch();
+  }
+  // Another search, filter or page redraws the chips and rows only: the search box stays as it is, so
+  // typing, and an input method's unfinished text, is never interrupted.
+  function listChanged({ page = 1, shown = PROFILE_PAGE_SIZE } = {}) {
+    Object.assign(state, { page, shown });
+    profileLists.set(listKey, { filter: state.filter, query: state.query, page, shown });
+    if (localList()) return paintList();
+    const list = root.querySelector('[data-profile-list]');
+    if (list) list.ariaBusy = 'true';
+    listOnly = true;
+    return load(true);
+  }
+  function paintList() {
+    const list = root.querySelector('[data-profile-list]');
+    keepFocus(root, () => { list.ariaBusy = null; list.innerHTML = tab === 'works' ? worksList() : questionsList(); });
+    ctx.settleImages();
+    drawnReactions = reactionsKey();
   }
 
   let poll = 0, polls = 0;
@@ -1922,14 +2041,14 @@ function userProfile(root, ctx, { userId, tab: rawTab, fromMe = false }) {
     const canManageRole = Boolean(state.viewer?.canManageRole && !self && state.adminMember);
     return `<section class="profile-settings" aria-label="个人资料">
       ${self && platform.site?.avatars?.length
-        ? `<button class="avatar profile-avatar" type="button" data-edit-avatar aria-label="更换头像" title="更换头像">${avatarFace(u.avatar, name)}<span class="avatar-change" aria-hidden="true">更换</span></button>`
+        ? `<button class="avatar profile-avatar" type="button" data-edit-avatar tabindex="-1" aria-hidden="true">${avatarFace(u.avatar, name)}<span class="avatar-change">更换</span></button>`
         : `<span class="avatar profile-avatar" role="img" aria-label="${esc(name)}的头像">${avatarFace(u.avatar, name)}</span>`}
       <div class="profile-main">
         ${self && state.editing ? `<form class="profile-form" data-profile-form>
           <label class="field-label" for="profile-nickname">昵称</label>
           <div class="profile-name-row"><input class="input" id="profile-nickname" name="nickname" value="${esc(name)}" required maxlength="24" autocomplete="nickname"><button class="btn primary" type="submit">保存</button><button class="btn" type="button" data-edit-cancel>取消</button></div>
           <p class="form-error" data-profile-error role="alert" hidden></p>
-        </form>` : `<p class="profile-name"><b data-i18n-ignore>${esc(name)}</b>${self ? '<button class="btn sm ghost" type="button" data-edit-name>编辑昵称</button>' : ''}</p>`}
+        </form>` : `<p class="profile-name"><b data-i18n-ignore>${esc(name)}</b>${self ? `<button class="btn sm ghost" type="button" data-edit-name>编辑昵称</button>${platform.site?.avatars?.length ? '<button class="btn sm ghost" type="button" data-edit-avatar>更换头像</button>' : ''}` : ''}</p>`}
         <p class="profile-account">${self ? `<span>登录账号</span> <span data-i18n-ignore>${esc(platform.user.name)}</span> · ` : state.adminMember ? `<span data-i18n-ignore>@${esc(state.adminMember.name)}</span> · ` : ''}${state.joinedAt || u.joinedAt ? `<span>加入</span> ${dateHtml(state.joinedAt ?? u.joinedAt)}` : ''}</p>
         ${self ? levelLine(platform.user) : publicLevelLine(u)}
       </div>
@@ -1947,7 +2066,7 @@ function userProfile(root, ctx, { userId, tab: rawTab, fromMe = false }) {
     <section class="profile-activity" aria-labelledby="activity-title">
       <div class="profile-section-head"><h2 id="activity-title">活跃热力图</h2><p>近一年 <b>${activity ? activity.total : '—'}</b> 次参与 · <b>${activity ? activity.activeDays : '—'}</b> 天活跃</p></div>
       ${activity ? activityCalendar(activity) : `<p class="muted">${state.error ? '活跃记录暂时未能载入。' : '正在载入活跃记录…'}</p>`}
-      <div class="activity-foot"><p>发起题目、提交作品、盲评与送出表情 · 北京时间</p><div class="activity-legend" aria-hidden="true">少${[0, 1, 2, 3, 4].map((level) => `<span class="activity-day" data-level="${level}"></span>`).join('')}多</div></div>
+      <div class="activity-foot"><p data-activity-day>发起题目、提交作品、盲评与送出表情 · 北京时间</p><div class="activity-legend" aria-hidden="true">少${[0, 1, 2, 3, 4].map((level) => `<span class="activity-day" data-level="${level}"></span>`).join('')}多</div></div>
     </section>
     <section class="profile-reactions" aria-labelledby="received-title">
       <div><h2 id="received-title">获得的表情</h2><p>作品收到了 <b>${received ? received.total : '—'}</b> 个回应</p></div>
@@ -1955,78 +2074,73 @@ function userProfile(root, ctx, { userId, tab: rawTab, fromMe = false }) {
     </section>`;
   }
 
+  const chipRow = (filters, counts) => {
+    const used = Object.entries(filters).filter(([key]) => key === 'all' || key === state.filter || counts?.[key] > 0);
+    return used.length > 1 ? `<div class="chips work-filters">${used.map(([key, label]) => `<button class="chip" type="button" data-profile-filter="${key}" aria-pressed="${state.filter === key}">${label}<span>${counts?.[key] ?? 0}</span></button>`).join('')}</div>` : '';
+  };
+  const noMatch = (title) => `<div class="board-empty"><p class="board-empty-title">${title}</p><button class="btn sm" type="button" data-profile-reset>清除筛选</button></div>`;
+  // The search is part of the page, the chips and rows of the list that is redrawn (paintList).
+  const listSection = (total, label, list) => `<section class="submission-section">
+      ${total >= SEARCH_FROM || state.query ? `<div class="profile-list-tools"><label class="collection-search">${icon('search')}<input type="search" data-profile-search aria-label="${label}" placeholder="${label}" value="${esc(state.query)}"></label></div>` : ''}
+      <div data-profile-list>${list}</div>
+    </section>`;
+  const emptyList = (title, text, action = '') => `<section class="submission-section"><div class="submission-empty"><b>${title}</b><p>${text}</p>${action}</div></section>`;
+  // What a Lv0 member needs before the first upload or question.
+  const examLink = `<a class="btn sm" href="#/exam">去考试${icon('right')}</a>`;
+
   function renderWorks() {
     if (state.works === null) return `<section class="submission-section"><p class="muted">${state.error ? '作品暂时未能载入。' : '正在载入作品…'}</p></section>`;
-    const self = isSelf();
-    const staffManage = Boolean(state.viewer?.canManageWorks);
-    const works = state.works ?? [];
-    const questions = state.questions ?? [];
-
-    // Self non-staff keeps the full author progress stage view from #/me/works.
-    if (self && !staffManage) {
-      const quota = uploadQuota(works);
-      if (!works.length) {
-        return `<section class="submission-section"><div class="submission-empty"><b>还没有上传作品</b><p>选一道题，上传你让模型生成的答案。</p>${uploadButton(quota)}</div></section>`;
-      }
-      const rows = works.map((w) => ({ w, group: authorStage(w, questions).group }));
-      const counts = Object.fromEntries(Object.keys(AUTHOR_GROUPS).map((g) => [g, rows.filter((r) => r.group === g).length]));
-      if (state.selfFilter !== 'all' && !counts[state.selfFilter]) state.selfFilter = 'all';
-      const chip = (key, label, n) => `<button class="chip" type="button" data-self-work-filter="${key}" aria-pressed="${state.selfFilter === key}">${label}<span>${n}</span></button>`;
-      return `<section class="submission-section">
-        <div class="chips work-filters">${chip('all', '全部', works.length)}${Object.entries(AUTHOR_GROUPS).filter(([g]) => counts[g]).map(([g, label]) => chip(g, label, counts[g])).join('')}</div>
-        ${quota.full ? `<p class="quota-note">${icon('clock')}<span>${esc(quota.hint)}</span></p>` : ''}
-        <div class="work-list">${rows.filter((r) => state.selfFilter === 'all' || r.group === state.selfFilter).map((r) => workRow(ctx, r.w, { questions })).join('')}</div>
-      </section>`;
+    if (!state.counts.works) {
+      if (!isSelf()) return emptyList('还没有作品', '这位用户还没有公开作品。');
+      return can('canSubmitWork') ? emptyList('还没有上传作品', '选一道题，上传你让模型生成的答案。', uploadButton(uploadQuota([])))
+        : emptyList('还没有上传作品', '通过资格考试升为 Lv1 后，就可以上传作品。', examLink);
     }
+    return listSection(state.counts.works, '搜索作品、模型或题目', worksList());
+  }
 
-    const filters = staffManage ? WORK_FILTERS : PUBLIC_WORK_FILTERS;
-    const showTools = state.scopeTotal > 0 || Boolean(state.query) || state.filter !== 'all';
-    const chips = Object.entries(filters)
-      .filter(([key]) => key === 'all' || key === state.filter || (state.filterCounts?.[key] ?? 0) > 0)
-      .map(([key, label]) => `<button class="chip" type="button" data-profile-filter="${key}" aria-pressed="${state.filter === key}">${label}<span>${state.filterCounts?.[key] ?? 0}</span></button>`).join('');
-    const list = works.length
-      ? `<div class="work-list">${works.map((w) => profileWorkRow(ctx, w, { staff: staffManage, questions })).join('')}</div>${paginationHtml()}`
-      : state.query || state.filter !== 'all'
-        ? '<div class="board-empty"><p class="board-empty-title">没有匹配的作品</p><button class="btn sm" type="button" data-profile-reset>清除筛选</button></div>'
-        : `<div class="submission-empty"><b>还没有作品</b><p>${self ? '选一道题，上传你让模型生成的答案。' : '这位用户还没有公开作品。'}</p>${self ? uploadButton(uploadQuota(works)) : ''}</div>`;
-    return `<section class="submission-section">
-      ${showTools ? `<div class="profile-list-tools">
-        <label class="collection-search">${icon('search')}<input type="search" data-profile-search aria-label="搜索作品、模型或题目" placeholder="搜索作品、模型或题目" value="${esc(state.query)}"></label>
-      </div><div class="chips work-filters">${chips}</div>` : ''}
-      ${list}
-    </section>`;
+  function worksList() {
+    const works = state.works ?? [], questions = state.questions ?? [];
+    if (!localList()) {
+      const staff = Boolean(state.viewer?.canManageWorks);
+      return chipRow(staff ? WORK_FILTERS : PUBLIC_WORK_FILTERS, state.filterCounts) + (works.length
+        ? `<div class="work-list">${works.map((w) => profileWorkRow(ctx, w, { staff, questions })).join('')}</div>${paginationHtml()}`
+        : noMatch('没有匹配的作品'));
+    }
+    // An author's own works: each with the stage it is at, 30 more at a time.
+    const quota = uploadQuota(works), titles = new Map([...ctx.DATA.tasks, ...questions].map((q) => [q.id, q.title]));
+    const words = state.query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    const found = works.filter((w) => { const text = `${w.title} ${w.modelName} ${w.effort ?? ''} ${titles.get(w.task) ?? ''}`.toLocaleLowerCase(); return words.every((word) => text.includes(word)); })
+      .map((w) => ({ w, group: authorStage(w, questions).group }));
+    const counts = Object.fromEntries(Object.keys(AUTHOR_GROUPS).map((group) => [group, found.filter((row) => row.group === group).length]));
+    const rows = found.filter((row) => state.filter === 'all' || row.group === state.filter), rest = rows.length - state.shown;
+    return `${chipRow({ all: '全部', ...AUTHOR_GROUPS }, { all: found.length, ...counts })}
+      ${quota.full ? `<p class="quota-note">${icon('clock')}<span>${esc(quota.hint)}</span></p>` : ''}
+      ${rows.length ? `<div class="work-list">${rows.slice(0, state.shown).map((row) => workRow(ctx, row.w, { questions })).join('')}</div>` : noMatch('没有匹配的作品')}
+      ${rest > 0 ? `<p class="review-pagination"><span>已显示 ${state.shown} / ${rows.length} 件</span><button class="btn sm" type="button" data-profile-more>再显示 ${Math.min(rest, PROFILE_PAGE_SIZE)} 件</button></p>` : ''}`;
   }
 
   function renderQuestions() {
     if (state.questions === null) return `<section class="submission-section"><p class="muted">${state.error ? '题目暂时未能载入。' : '正在载入题目…'}</p></section>`;
-    const self = isSelf();
-    const canManage = Boolean(state.viewer?.canManageQuestions);
-    const list = state.questions ?? [];
-
-    if (self && !canManage) {
-      return `<section class="submission-section">${list.length
-        ? `<div class="submission-questions">${list.map((q) => questionRow(ctx, q)).join('')}</div>`
-        : '<div class="submission-empty"><b>还没有发起题目</b><p>写下同一份提示词，邀请不同模型给出答案。</p><a class="btn sm" href="#/new">发起题目</a></div>'}</section>`;
+    if (!state.counts.questions) {
+      if (!isSelf()) return emptyList('还没有发起题目', '这位用户还没有公开题目。');
+      return can('canSubmitQuestion') ? emptyList('还没有发起题目', '写下同一份提示词，邀请不同模型给出答案。', '<a class="btn sm" href="#/new">发起题目</a>')
+        : emptyList('还没有发起题目', '通过资格考试升为 Lv1 后，就可以发起题目。', examLink);
     }
-
-    const showTools = canManage && (state.scopeTotal > 0 || Boolean(state.query) || state.filter !== 'all');
-    const chips = canManage ? Object.entries(PROFILE_QUESTION_FILTERS)
-      .filter(([key]) => key === 'all' || key === state.filter || (state.filterCounts?.[key] ?? 0) > 0)
-      .map(([key, label]) => `<button class="chip" type="button" data-profile-filter="${key}" aria-pressed="${state.filter === key}">${label}<span>${state.filterCounts?.[key] ?? 0}</span></button>`).join('') : '';
-    const rows = list.length
-      ? `<div class="submission-questions">${list.map((q) => profileQuestionRow(ctx, q, { canManage })).join('')}</div>${paginationHtml()}`
-      : state.query || state.filter !== 'all'
-        ? '<div class="board-empty"><p class="board-empty-title">没有匹配的题目</p><button class="btn sm" type="button" data-profile-reset>清除筛选</button></div>'
-        : `<div class="submission-empty"><b>还没有发起题目</b><p>${self ? '写下同一份提示词，邀请不同模型给出答案。' : '这位用户还没有公开题目。'}</p>${self ? '<a class="btn sm" href="#/new">发起题目</a>' : ''}</div>`;
-    return `<section class="submission-section">
-      ${showTools ? `<div class="profile-list-tools">
-        <label class="collection-search">${icon('search')}<input type="search" data-profile-search aria-label="搜索题目" placeholder="搜索题目" value="${esc(state.query)}"></label>
-      </div><div class="chips work-filters">${chips}</div>` : ''}
-      ${rows}
-    </section>`;
+    // The server searches questions for their author and for senior administrators.
+    const searchable = isSelf() || state.viewer?.canManageQuestions;
+    return listSection(searchable ? state.counts.questions : 0, '搜索题目', questionsList());
   }
 
-  function draw() {
+  function questionsList() {
+    const questions = state.questions ?? [], canManage = Boolean(state.viewer?.canManageQuestions), author = isSelf() && !canManage;
+    const filters = author ? { ...PROFILE_QUESTION_FILTERS, rejected: QUESTION_LABELS.rejected } : canManage ? PROFILE_QUESTION_FILTERS : {};
+    return chipRow(filters, state.filterCounts) + (questions.length
+      ? `<div class="submission-questions">${questions.map((q) => (author ? questionRow(ctx, q) : profileQuestionRow(ctx, q, { canManage }))).join('')}</div>${paginationHtml()}`
+      : noMatch('没有匹配的题目'));
+  }
+
+  const draw = () => keepFocus(root, render);
+  function render() {
     if (fromMe && !platform.user) {
       root.innerHTML = `${ctx.pageStart({ ...ACCOUNT, section: 'me', heading: '个人中心', crumbs: [{ text: '个人中心' }] })}<div class="notice submissions-login">${icon('user')}<p>登录后查看你发起的题目与上传的作品。</p><button class="btn primary sm" data-auth="login">登录 / 注册</button></div>${ctx.pageEnd()}`;
       setPageTitle(['个人中心', ctx.DATA.title]);
@@ -2058,16 +2172,11 @@ function userProfile(root, ctx, { userId, tab: rawTab, fromMe = false }) {
       : (tab === 'overview' ? [{ text: displayName, original: Boolean(u) }] : [{ text: displayName, original: Boolean(u), href: baseHref }, { text: tabLabel }]);
     const body = tab === 'overview' ? renderOverview() : tab === 'works' ? renderWorks() : renderQuestions();
 
-    const activeSearch = document.activeElement?.matches?.('[data-profile-search]') ? document.activeElement : null;
-    const searchPos = activeSearch ? [activeSearch.selectionStart, activeSearch.selectionEnd] : null;
     root.innerHTML = `${ctx.pageStart({ title: sideTitle, description: sideDescription, section: self ? 'me' : '', heading: tabLabel, caption, nav, crumbs })}
       ${state.error ? `<p class="form-error submissions-error" role="alert">${esc(state.error)} <button class="btn sm" type="button" data-account-retry>重试</button></p>` : ''}
       ${body}
     ${ctx.pageEnd()}`;
-    if (searchPos) {
-      const input = root.querySelector('[data-profile-search]');
-      if (input) { input.focus({ preventScroll: true }); input.setSelectionRange(searchPos[0], searchPos[1]); }
-    }
+    showCurrentTabs(root);
     const calendar = root.querySelector('.activity-scroll');
     if (calendar) calendar.scrollLeft = calendar.scrollWidth;
     ctx.settleImages();
@@ -2087,7 +2196,7 @@ function userProfile(root, ctx, { userId, tab: rawTab, fromMe = false }) {
       const data = await api(path, { signal: abort.signal });
       return current() && version === detailRequest ? data : null;
     } catch (error) {
-      if (current() && version === detailRequest && error.name !== 'AbortError') toast(timedOut ? '详情加载超时，请重试。' : error.message);
+      if (current() && version === detailRequest && error.name !== 'AbortError') toast(timedOut ? '详情加载超时，请重试。' : error.message, { error: true });
       return null;
     } finally {
       clearTimeout(timer);
@@ -2116,8 +2225,7 @@ function userProfile(root, ctx, { userId, tab: rawTab, fromMe = false }) {
     event.preventDefault();
     const button = form.querySelector('button[type="submit"]');
     const errorLine = form.querySelector('[data-profile-error]');
-    button.disabled = true;
-    button.textContent = '保存中…';
+    const ready = working(button);
     errorLine.hidden = true;
     try {
       await api('me', { method: 'PATCH', body: { nickname: new FormData(form).get('nickname') } });
@@ -2127,24 +2235,31 @@ function userProfile(root, ctx, { userId, tab: rawTab, fromMe = false }) {
     } catch (error) {
       errorLine.textContent = error.message;
       errorLine.hidden = false;
-      button.disabled = false;
-      button.textContent = '保存';
+      ready();
     }
   };
 
   root.oninput = (e) => {
     const search = e.target.closest('[data-profile-search]');
-    if (!search) return;
+    if (!search || e.isComposing) return;
     state.query = search.value.trim();
-    state.page = 1;
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => { void load(true); }, 180);
+    searchTimer = setTimeout(() => { void listChanged(); }, localList() ? 80 : 250);
   };
+  root.addEventListener('compositionend', root.oninput);
 
   root.onclick = async (e) => {
     const retry = e.target.closest('[data-account-retry]');
     if (retry) { retry.disabled = true; return load(true); }
     if (isSelf() && e.target.closest('[data-edit-avatar]')) return pickAvatar();
+    // A finger has no pointer to rest on a day: tapping one writes its count under the map.
+    const day = e.target.closest('.activity-scroll .activity-day');
+    if (day) {
+      $('.activity-day.is-picked', root)?.classList.remove('is-picked');
+      day.classList.add('is-picked');
+      root.querySelector('[data-activity-day]').textContent = day.title;
+      return;
+    }
     if (isSelf() && e.target.closest('[data-bind="email"]')) return openBindEmail({ change: Boolean(state.email) });
     const editName = isSelf() && e.target.closest('[data-edit-name], [data-edit-cancel]');
     if (editName) {
@@ -2153,27 +2268,28 @@ function userProfile(root, ctx, { userId, tab: rawTab, fromMe = false }) {
       if (state.editing) root.querySelector('#profile-nickname')?.select();
       return;
     }
-    const selfFilter = e.target.closest('[data-self-work-filter]');
-    if (selfFilter) {
-      state.selfFilter = selfFilter.dataset.selfWorkFilter;
-      return draw();
-    }
     const filter = e.target.closest('[data-profile-filter]');
     if (filter) {
       state.filter = filter.dataset.profileFilter;
-      state.page = 1;
-      return load(true);
+      return listChanged();
     }
     if (e.target.closest('[data-profile-reset]')) {
-      state.filter = 'all';
-      state.query = '';
-      state.page = 1;
-      return load(true);
+      Object.assign(state, { filter: 'all', query: '' });
+      const search = root.querySelector('[data-profile-search]');
+      if (search) { search.value = ''; search.focus(); }
+      return listChanged();
     }
     const pageBtn = e.target.closest('[data-profile-page]');
     if (pageBtn && !pageBtn.disabled) {
-      state.page = Number(pageBtn.dataset.profilePage);
-      return load(true);
+      await listChanged({ page: Number(pageBtn.dataset.profilePage) });
+      return showTop(root.querySelector('[data-profile-list]'));
+    }
+    if (e.target.closest('[data-profile-more]')) {
+      const from = state.shown;
+      listChanged({ shown: from + PROFILE_PAGE_SIZE });
+      // On with the first of the new rows.
+      $('h3 a', $$('article', root)[from])?.focus({ preventScroll: true });
+      return;
     }
     const manageMember = e.target.closest('[data-manage-member]');
     if (manageMember && state.adminMember) {
@@ -2205,7 +2321,7 @@ function userProfile(root, ctx, { userId, tab: rawTab, fromMe = false }) {
       if (!state.viewer?.canManageWorks || isSelf() && !isStaff()) return void await removeWork(work);
       deleteOwnWork.disabled = true;
       try { await withdrawWork(work, Boolean(ctx.packagedWork(work.task, work.id)), { isCurrent: current, onRemoved: () => { void load(true); } }); }
-      catch (error) { if (current()) toast(error.message); }
+      catch (error) { if (current()) toast(error.message, { error: true }); }
       finally { deleteOwnWork.disabled = false; }
       return;
     }
@@ -2226,11 +2342,11 @@ function userProfile(root, ctx, { userId, tab: rawTab, fromMe = false }) {
       if (!work || !spec) return;
       faceBtn.disabled = true;
       try {
-        await setFaces(work.task, work.id, spec[1]);
-        toast(`${spec[2]}：${work.title}`);
+        await switchFace(work, spec[1], `${spec[2]}：${work.title}`, (before) => switchFace(work, before, `已撤销：${work.title}`)
+          .then(() => refreshPlatform('review'), (error) => toast(error.message, { error: true })));
         await refreshPlatform('review');
       } catch (err) {
-        toast(err.message);
+        toast(err.message, { error: true });
       } finally { faceBtn.disabled = false; }
       return;
     }
@@ -2259,15 +2375,18 @@ function userProfile(root, ctx, { userId, tab: rawTab, fromMe = false }) {
         }
         if (current()) await refreshPlatform('question');
       } catch (err) {
-        if (current()) toast(err.message);
+        if (current()) toast(err.message, { error: true });
       } finally { qBtn.disabled = false; }
     }
   };
 
+  // Coming back to a page draws what it showed last time; the arrival read redraws only what changed.
+  const known = targetId ? recall(buildPath()) : null;
+  if (known) Object.assign(state, known);
   draw();
   const loading = load();
   return {
-    ready: targetId ? loading : null,
+    ready: targetId && !known ? loading : null,
     onPlatformChange(reason) {
       if (reason === 'activity' && tab === 'works' && drawnReactions !== reactionsKey()) draw();
       if (['activity', 'session', 'session-ready', 'stale'].includes(reason)) return;
@@ -2281,6 +2400,7 @@ function userProfile(root, ctx, { userId, tab: rawTab, fromMe = false }) {
       clearTimeout(poll);
       clearTimeout(searchTimer);
       document.removeEventListener('visibilitychange', visibility);
+      root.removeEventListener('compositionend', root.oninput);
       root.onsubmit = null;
       root.oninput = null;
       root.onclick = null;

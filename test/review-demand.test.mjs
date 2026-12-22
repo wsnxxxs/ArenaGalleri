@@ -12,7 +12,7 @@ const work = (id, bucket = 'unverified') => ({ task: 'q', id, title: id, status:
 const page = (panel, works = [], extras = {}) => ({ panel, works, questions: [], audit: [], total: 105, scopeTotal: 120, page: 1,
   counts: { questions: 3, content: 4, unverified: 105 }, filterCounts: { all: 120, public: 70 }, ...extras });
 function environment(param, responses = []) {
-  const reads = [], details = [], opened = [], dialogs = [], buckets = [], notices = [], nodes = new Map();
+  const reads = [], details = [], opened = [], dialogs = [], buckets = [], notices = [], refreshed = [], nodes = new Map();
   let role = 'admin', version = 1;
   const root = { innerHTML: '', querySelector(selector) {
     if (!selector.includes('-results]') && !selector.includes('-chips]') && selector !== '.work-manage-heading h3 span') return null;
@@ -33,10 +33,11 @@ function environment(param, responses = []) {
     catalogRow: (_, q) => `<article>${q.title}</article>`, questionWaiting: () => true,
     brandMark: () => '', thumb: () => '', publisherHtml: () => '', dateHtml: (s) => s, timeHtml: (s) => s,
     icon: () => '', esc: (s) => String(s ?? ''), setPageTitle() {}, accountNav: () => '', FACE_ACTIONS: {},
+    keepFocus: (_, draw) => draw(), spotOf: () => null, atSpot: () => null, showTop() {}, showCurrentTabs() {}, document: { body: null, activeElement: null },
     recall: () => undefined, toast: (message) => notices.push(message), signedOut() {}, $$: () => [],
     apiRemembered(path, options) { const next = responses.shift() ?? page('unverified'); reads.push({ path, signal: options.signal }); return next?.promise ?? Promise.resolve(next); },
     api(path, options) { const next = deferred(); details.push({ path, signal: options.signal, ...next }); return next.promise; },
-    openWorkManagement: (_, w, options) => { opened.push(['manage', w.id]); dialogs.push({ w, options }); }, refreshPlatform: async () => {},
+    openWorkManagement: (_, w, options) => { opened.push(['manage', w.id]); dialogs.push({ w, options }); }, refreshPlatform: async (reason) => { refreshed.push(reason); },
   };
   vm.runInNewContext(`${reviewSource}\nglobalThis.mountReview = review;`, state);
   const bucket = state.reviewBucket;
@@ -46,7 +47,7 @@ function environment(param, responses = []) {
     modelOf: () => ({ name: 'Model' }) };
   const mounted = state.mountReview(root, ctx);
   const event = (selector, dataset = {}) => ({ target: { closest: (s) => s === selector ? { dataset, closest: () => null } : null } });
-  return { root, nodes, reads, details, opened, dialogs, buckets, notices, mounted, responses, event,
+  return { root, nodes, reads, details, opened, dialogs, buckets, notices, refreshed, mounted, responses, event,
     revoke() { role = 'member'; version++; }, destroy() { mounted.destroy(); } };
 }
 
@@ -135,6 +136,19 @@ test('a decision removes its old bucket and platform refresh cannot cancel openi
     assert.equal(e.details[2].path, 'admin/works/q/three', 'the already decided first work cannot re-enter the queue');
     e.details[2].resolve({ work: work('three') }); await flush();
   } finally { e.destroy(); }
+});
+
+test('a run of decisions reads the public catalog once, when the reviewer leaves', async () => {
+  const e = environment('unverified', [page('unverified', [work('one'), work('two')])]);
+  await e.mounted.ready;
+  for (const id of ['one', 'two']) {
+    const opening = e.root.onclick(e.event('[data-manage-work]', { manageWork: `q/${id}` }));
+    await flush(); e.details.at(-1).resolve({ work: work(id) }); await opening;
+    e.dialogs.at(-1).options.refresh('review');
+  }
+  assert.deepEqual(e.refreshed, []);
+  e.destroy();
+  assert.deepEqual(e.refreshed, ['review']);
 });
 
 test('a shrunken final page returns to a valid page rather than showing an empty queue', async () => {
