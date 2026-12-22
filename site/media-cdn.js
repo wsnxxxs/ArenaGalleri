@@ -25,9 +25,15 @@ export function normalizeMediaCdnBase(value, strict = false) {
   return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
 }
 
+// Pages resolve thousands of addresses, so the switch is read once per value and plain keys skip the URL parser.
+let configured, configuredBase = '';
 export function mediaCdnBaseUrl() {
-  return normalizeMediaCdnBase(globalThis.SAME_PROMPT_CONFIG?.mediaCdnBaseUrl);
+  const value = globalThis.SAME_PROMPT_CONFIG?.mediaCdnBaseUrl;
+  if (value !== configured) { configured = value; configuredBase = normalizeMediaCdnBase(value); }
+  return configuredBase;
 }
+// Folders and names of plain characters, none starting with a dot: parsing would not change them.
+const PLAIN_KEY = /^\/?(?:[\w-][\w.-]*\/)*[\w-][\w.-]*$/;
 
 function protectedMediaPath(pathname) {
   return PROTECTED_MEDIA.some((root) => pathname === root || pathname.startsWith(`${root}/`));
@@ -66,10 +72,13 @@ function apiMediaHost(url) {
 // Relative and root-relative keys only. Scheme URLs are handled separately.
 function cdnKey(value) {
   if (typeof value !== 'string' || !value) return null;
-  if (/^[a-z][a-z0-9+.-]*:/i.test(value) || value.startsWith('//')) return null;
   let url;
-  try { url = new URL(value, 'https://gallery.local/'); }
-  catch { return null; }
+  if (PLAIN_KEY.test(value)) url = { pathname: value[0] === '/' ? value : `/${value}`, search: '', hash: '' };
+  else {
+    if (/^[a-z][a-z0-9+.-]*:/i.test(value) || value.startsWith('//')) return null;
+    try { url = new URL(value, 'https://gallery.local/'); }
+    catch { return null; }
+  }
   if (!scenePath(url.pathname) && !publicMediaPath(url.pathname)) return null;
   return `${url.pathname}${url.search}${url.hash}`;
 }
@@ -84,7 +93,7 @@ function absoluteCdnUrl(value, base) {
 
 export function cdnMediaUrl(value) {
   const base = mediaCdnBaseUrl();
-  if (!base || typeof value !== 'string' || !value) return value;
+  if (!base || typeof value !== 'string' || !value || value.startsWith(`${base}/`)) return value;
   const key = cdnKey(value);
   if (key) return `${base}${key}`;
   return absoluteCdnUrl(value, base) ?? value;
