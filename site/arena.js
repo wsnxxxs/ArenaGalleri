@@ -852,6 +852,7 @@ function match(root, ctx, first, scope) {
         syncControls(side);
         syncAudioTheme(side);
         later(() => $('.loader', node)?.classList.add('gone'), 300);
+        startB?.();
         if (bothReady() && !state.result) startGate(side);
         else { drawHeads([side]); syncGate(); }
       },
@@ -866,7 +867,20 @@ function match(root, ctx, first, scope) {
     return node;
   }
 
+  // A phone shows one work at a time, so A has the device to itself first: B starts when A is ready, after three
+  // seconds, or as soon as B is opened.
+  let startB = null;
+  function frames() {
+    frame('a');
+    if (!mobile()) return frame('b');
+    const { match } = state;
+    $('[data-body="b"]', el).innerHTML = `<div class="arena-layer">${loader('b', '作品 B 正在载入')}</div>`;
+    const start = startB = () => { if (startB === start && state.match === match) frame('b'); };
+    later(start, 3000);
+  }
+
   function frame(side) {
+    if (side === 'b') startB = null;
     const body = $(`[data-body="${side}"]`, el);
     frameLoads.get(side)?.();
     resetGate();
@@ -1268,8 +1282,7 @@ function match(root, ctx, first, scope) {
       if (skipped) askSkipReason(skipped);
       if (state.round > 0 && task !== earlier) noteSwitch();
       state.round++;
-      frame('a');
-      frame('b');
+      frames();
     } catch (error) {
       if (!alive || generation !== drawGeneration || error.name === 'AbortError') return;
       state.busy = false;
@@ -1467,6 +1480,7 @@ function match(root, ctx, first, scope) {
       state.side = action.dataset.side;
       postFrame(state.side === 'a' ? 'b' : 'a', { source: 'sp-arena-audio', pause: true });
       if (state.ready[state.side]) state.seen[state.side] = true;
+      startB?.();
       drawSide();
       syncGate();
       if (!couldVote && canVote() && !state.busy) live('现在可以投票');
