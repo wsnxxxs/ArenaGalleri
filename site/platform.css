@@ -1063,6 +1063,7 @@ dialog.edit-work-sheet { width: min(720px, calc(100% - 32px)); }
 .bulk-bar { position: sticky; top: var(--topbar-live); z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 0; background: var(--bg); color: var(--ink-2); font-size: 13px; }
 .bulk-bar .row-pick { width: 18px; }
 .bulk-bar [data-bulk-count] { margin-right: auto; }
+.bulk-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .bulk-list { max-height: 200px; overflow: auto; margin: 0 0 14px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; list-style: none; color: var(--ink); font-size: 13px; line-height: 1.7; }
 .bulk-list span { margin-left: 6px; color: var(--muted); font-size: 12px; }
 dialog.bulk-sheet { width: min(520px, calc(100% - 32px)); }

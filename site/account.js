@@ -219,7 +219,7 @@ const publisherHtml = (ctx, item) => {
 // What the admin does next with a work, by bucket. Every row opens the same 管理作品 sheet; its
 // button names the step waiting there. Both administrator roles may review their own works; only
 // senior admins delete.
-const MANAGE_LABELS = { content: ['审核内容', true], auto: ['人工审核'], unverified: ['核验', true], questioned: ['重新核验'] };
+const MANAGE_LABELS = { content: ['审核内容', true], auto: ['人工审核'], unverified: ['去核验', true], questioned: ['重新核验'] };
 const manageButton = (w, bucket) => {
   const [label, primary] = MANAGE_LABELS[bucket] ?? ['管理'];
   return `<button class="btn sm${primary ? ' primary' : ' ghost'}" type="button" data-manage-work="${esc(pickId(w))}">${label}</button>`;
@@ -1244,7 +1244,7 @@ function review(root, ctx) {
   }
   function managedResults() {
     const works = managedWorks(), total = state.scopeTotal;
-    const bulk = pickable().length ? `<div class="bulk-bar" data-bulk-bar><label class="row-pick"><input type="checkbox" data-pick-all aria-label="全选当前页可管理的作品"></label><span data-bulk-count></span>${['gallery-on', 'hide', 'arena-off'].map((action, i) => `<button class="btn sm${i ? '' : ' primary'}" type="button" data-bulk-face="${action}" disabled>${FACE_ACTIONS[action][0]}</button>`).join('')}</div>` : '';
+    const bulk = pickable().length ? `<div class="bulk-bar" data-bulk-bar><label class="row-pick"><input type="checkbox" data-pick-all aria-label="全选当前页可管理的作品"></label><span data-bulk-count></span><span class="bulk-actions">${['gallery-on', 'hide', 'arena-off'].map((action, i) => `<button class="btn sm${i ? '' : ' primary'}" type="button" data-bulk-face="${action}" disabled>${FACE_ACTIONS[action][0]}</button>`).join('')}</span></div>` : '';
     return `<p class="work-manage-list-meta">显示 ${state.total} / ${total} 件作品${works.some((w) => !canDecide(w)) ? ' · 需要管理员权限' : ''}</p>${bulk}
       ${works.length ? `<div class="work-list">${pageItems(works).map(managedRow).join('')}</div>${pagination(works)}` : '<div class="board-empty"><p class="board-empty-title">没有匹配的作品</p><button class="btn sm" type="button" data-managed-reset>清除筛选</button></div>'}`;
   }
@@ -1323,7 +1323,7 @@ function review(root, ctx) {
     for (const id of state.picked) if (!ids.includes(id)) state.picked.delete(id);
     const bulkButtons = doneBulk() ? `<button class="btn sm primary" type="button" data-bulk-face="${doneBulk()}" disabled>${FACE_ACTIONS[doneBulk()][0]}</button>`
       : (BULK[tab]?.actions ?? []).map(([status, label], i) => `<button class="btn sm${i ? '' : ' primary'}" type="button" data-bulk="${status}" disabled>${label}</button>`).join('');
-    const bulk = bulkButtons && ids.length ? `<div class="bulk-bar" data-bulk-bar><label class="row-pick"><input type="checkbox" data-pick-all aria-label="全选当前页"></label><span data-bulk-count></span>${bulkButtons}</div>` : '';
+    const bulk = bulkButtons && ids.length ? `<div class="bulk-bar" data-bulk-bar><label class="row-pick"><input type="checkbox" data-pick-all aria-label="全选当前页"></label><span data-bulk-count></span><span class="bulk-actions">${bulkButtons}</span></div>` : '';
     const works = state.works ?? [];
     const byKey = new Map(works.map((w) => [pickId(w), w]));
     const questions = state.questions ?? [];

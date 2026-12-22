@@ -1125,6 +1125,8 @@ fieldset.field > legend { padding: 0; margin-bottom: 6px; }
 .submission-empty b { color: var(--ink-2); font-weight: 500; }
 .submission-empty p { margin: 7px 0 0; font-size: 12px; }
 .submission-questions { border-top: 1px solid var(--line-2); }
+/* A list without search or filters sits right under the page heading's own line. */
+[data-profile-list] > .submission-questions:first-child { border-top: 0; }
 .submission-question { display: flex; align-items: center; gap: 16px; padding: 18px 0; border-bottom: 1px solid var(--line); }
 .submission-question-mark { display: grid; place-items: center; flex: 0 0 42px; width: 42px; height: 42px; border-radius: 7px; background: var(--surface-2); color: var(--ink-2); }
 .submission-question-mark .i { width: 20px; height: 20px; }
