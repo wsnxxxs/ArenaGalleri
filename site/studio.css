@@ -217,8 +217,6 @@ a { text-decoration: none; }
   transition: transform .22s var(--ease), filter .2s ease, box-shadow .24s var(--ease);
 }
 :root[data-theme="dark"] .topbar-dock .topbar-cta {
-  background: linear-gradient(180deg, #e26449 0%, #ce4c32 100%);
-  color: #ffffff;
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 26%), 0 0 15px rgb(228 106 80 / 34%), 0 3px 10px -2px rgb(0 0 0 / 45%);
 }
 .topbar-dock .topbar-cta .i { width: 14px; height: 14px; stroke-width: 2.1; opacity: .95; }
@@ -267,7 +265,7 @@ a { text-decoration: none; }
   color: var(--ink);
   font-weight: 600;
 }
-.topbar-dock .theme-toggle {
+.topbar-dock .icon-btn {
   width: 36px;
   height: 36px;
   border: 0;
@@ -275,7 +273,7 @@ a { text-decoration: none; }
   background: transparent;
   box-shadow: none;
 }
-.topbar-dock .theme-toggle:hover {
+.topbar-dock .icon-btn:hover {
   background: var(--island-fill);
   border-color: transparent;
   box-shadow: none;
@@ -353,7 +351,7 @@ a { text-decoration: none; }
 .home-verse-b { color: var(--muted); }
 .home-hero h1 em { padding: 0 .06em; color: var(--ink); font-style: normal; }
 .home-stop { color: var(--accent); }
-.home-cite { display: flex; align-items: center; gap: 10px; margin: 12px 0 0; color: var(--muted); opacity: .75; font: 13px/1.5 "Verse Kai", "Kaiti SC", KaiTi, var(--serif); letter-spacing: .1em; }
+.home-cite { display: flex; align-items: center; gap: 10px; margin: 12px 0 0; color: var(--muted); font: 13px/1.5 "Verse Kai", "Kaiti SC", KaiTi, var(--serif); letter-spacing: .1em; }
 .home-cite::before { content: ""; width: 22px; height: 1px; background: var(--muted); opacity: .7; }
 /* One typeface per register: Song for classics, Kai for the stories, XiaoWei for Western art, Smiley for sayings. */
 .home-verse[data-face="song"] h1 { --face: "Verse Song", var(--serif); font-weight: 600; }
@@ -428,8 +426,8 @@ a { text-decoration: none; }
 .home-foot { position: relative; grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 28px; padding: 18px 0 22px; border-top: 1px solid var(--line); }
 .home-tabs { display: flex; gap: 28px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .home-tab { position: relative; flex: none; padding: 4px 0 9px; border: 0; background: none; color: var(--muted); font: 13px/1.5 var(--sans); white-space: nowrap; cursor: pointer; }
-.home-tab small { margin-right: 7px; font: 10px var(--mono); opacity: .7; }
-.home-tab-count { margin-left: 7px; font: 11px var(--mono); color: var(--muted); opacity: .8; }
+.home-tab small { margin-right: 7px; font: 10px var(--mono); }
+.home-tab-count { margin-left: 7px; font: 11px var(--mono); color: var(--muted); }
 .home-tab:hover, .home-tab[aria-selected="true"] { color: var(--ink); }
 .home-tab::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--ink); transform: scaleX(0); transform-origin: left; transition: transform .1s linear; }
 .home-tab[aria-selected="true"]::after { transform: scaleX(var(--progress, 1)); }
@@ -587,8 +585,8 @@ html[lang="en"] .page-title-zh { font: 300 .5em/1.3 var(--sans); letter-spacing:
 /* The current view reads like the team roster: ink, a vermilion dot in the margin, no filled block. */
 .side-link[aria-current="page"], .side-link[aria-pressed="true"] { color: var(--ink); background: none; font-weight: 500; }
 .side-link[aria-current="page"]::before, .side-link[aria-pressed="true"]::before { content: ""; position: absolute; left: -4px; top: 50%; width: 5px; height: 5px; margin-top: -2.5px; border-radius: 50%; background: var(--accent); }
-.side-link[aria-current="page"] .nav-count, .side-link[aria-pressed="true"] .nav-count { color: var(--ink); opacity: 1; }
-.nav-count { margin-left: auto; font: 12px var(--mono); opacity: .8; }
+.side-link[aria-current="page"] .nav-count, .side-link[aria-pressed="true"] .nav-count { color: var(--ink); }
+.nav-count { margin-left: auto; color: var(--muted); font: 12px var(--mono); }
 .side-divider { height: 1px; margin: 6px 12px; background: var(--line); }
 .side-section { margin: 26px 0; }
 .side-section h2 { margin: 0 0 12px; color: var(--muted); font: 400 12px var(--sans); }
@@ -658,16 +656,15 @@ html[lang="en"] .page-title-zh { font: 300 .5em/1.3 var(--sans); letter-spacing:
 .collection-search .i { width: 15px; height: 15px; }
 .collection-search input { width: 145px; min-width: 0; padding: 5px 0; border: 0; background: none; color: var(--ink); font: 12px var(--sans); border-radius: 2px; }
 .collection-search input::placeholder { color: var(--muted); }
-.collection-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 15px; margin: 17px 0 14px; }
+.collection-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 15px; margin: 17px 0 14px; }
 .collection-toolbar > span { color: var(--muted); font-size: 12px; }
-.toolbar-actions { display: flex; align-items: center; gap: 10px; }
-.home-layout .toolbar-actions { flex-wrap: wrap; }
+.toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; }
 .model-answer-filter { white-space: nowrap; }
 .model-answer-filter[aria-pressed="true"] { color: var(--ink); border-color: var(--ink-2); background: var(--surface-2); }
-.task-layout .toolbar-actions { flex-wrap: wrap; justify-content: flex-end; }
+.task-layout .toolbar-actions { justify-content: flex-end; }
 .result-sort { font-size: 0; gap: 0; }
-.result-sort select { height: 29px; max-width: 185px; border-color: var(--card-edge); border-radius: 6px; background-color: var(--raised); font-size: 12px; box-shadow: inset 0 1px 0 var(--pvc-rim), 0 1px 2px rgb(16 16 15 / 3%); transition: background-color .2s, border-color .2s, color .2s, box-shadow .2s; }
-.result-sort select:hover { border-color: var(--card-edge-hover); background-color: var(--surface); box-shadow: inset 0 1px 0 var(--pvc-rim), var(--elev-1); }
+.result-sort select { height: 29px; max-width: 185px; text-overflow: ellipsis; border-color: var(--field); border-radius: 6px; background-color: var(--raised); font-size: 12px; box-shadow: inset 0 1px 0 var(--pvc-rim), 0 1px 2px rgb(16 16 15 / 3%); transition: background-color .2s, border-color .2s, color .2s, box-shadow .2s; }
+.result-sort select:hover { border-color: var(--ink-2); background-color: var(--surface); box-shadow: inset 0 1px 0 var(--pvc-rim), var(--elev-1); }
 .preview-setting { background: var(--surface); border-color: var(--card-edge); padding: 2px; border-radius: 6px; }
 .preview-setting button { min-height: 22px; padding: 0 7px; font-size: 11px; }
 .preview-setting button[aria-pressed="true"] { background-color: var(--raised); color: var(--ink); box-shadow: 0 1px 2px rgb(16 16 15 / 6%), 0 0 0 1px var(--card-edge); }
@@ -775,46 +772,7 @@ html[lang="en"] .page-title-zh { font: 300 .5em/1.3 var(--sans); letter-spacing:
 .task-new:hover .task-new-go .i { transform: translateX(2px); }
 .board-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
 .collection-toolbar + .task-list { padding-top: 6px; }
-.collection-toolbar + .dir-rows > .dir-row:first-child { padding-top: 6px; }
-.dir-row { grid-template-columns: 160px minmax(0, 1fr); }
-/* Model inventories stay compact until opened; each answer keeps its question context. */
-.dir-rows, .dir-vendor, .dir-models, .dir-model-detail { min-width: 0; }
-.dir-vendor { overflow-wrap: anywhere; }
-.dir-models { display: block; }
-.dir-model { display: block; border-bottom: 1px solid var(--line); }
-.dir-model:last-child { border-bottom: 0; }
-.dir-model-summary { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 14px 0; list-style: none; cursor: pointer; }
-.dir-model-summary::-webkit-details-marker { display: none; }
-.dir-model-summary::marker { content: ''; }
-.dir-model-summary:focus-visible { outline: 2px solid var(--ink-2); outline-offset: 3px; border-radius: 4px; }
-.dir-model-summary .brand-mark { width: 36px; height: 36px; }
-.dir-model-name { display: block; color: var(--ink); font-size: 14.5px; line-height: 1.5; overflow-wrap: anywhere; }
-.dir-model-note { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-.dir-model-meta { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; line-height: 1.6; }
-.dir-model-toggle { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; white-space: nowrap; }
-.dir-model-toggle .i { width: 15px; height: 15px; }
-.dir-model-summary:hover .dir-model-toggle { color: var(--ink); }
-.dir-model-detail[open] > summary .dir-model-toggle .i { transform: rotate(90deg); }
-.dir-model-detail[open] .dir-when-closed, .dir-model-detail:not([open]) .dir-when-open { display: none; }
-.dir-model-content { min-width: 0; padding: 0 0 14px 48px; }
-.dir-question { min-width: 0; padding: 14px 0; border-top: 1px solid var(--line); }
-.dir-question-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
-.dir-question-title { display: flex; flex: 1 1 180px; align-items: baseline; gap: 8px; min-width: 0; color: var(--ink); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
-.dir-question-title:hover { text-decoration: underline; text-underline-offset: 3px; }
-.dir-question-label { flex: none; color: var(--muted); font-size: 11px; font-weight: 400; }
-.dir-question-count { flex: none; color: var(--muted); font-size: 11px; }
-.dir-works { margin: 7px 0 0; }
-.dir-works a { position: relative; display: flex; flex-wrap: wrap; gap: 6px 10px; width: 100%; padding: 8px 30px 8px 10px; border-radius: 4px; font-size: 12.5px; line-height: 1.65; }
-.dir-works a::before { display: none; }
-.dir-works a:hover { background: var(--surface-2); }
-.dir-work-title { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
-.dir-work-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
-.dir-work-badges:empty { display: none; }
-.dir-work-badges .badge { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-.dir-works a > .i { position: absolute; top: 50%; right: 10px; width: 14px; height: 14px; transform: translateY(-50%); color: var(--muted); }
-.dir-brand-source { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; }
-.dir-brand-source .i { width: 13px; height: 13px; }
-
+.collection-toolbar + .dir-rows > .dir-row:first-child { padding-top: 0; }
 /* Compact, borderless works. Per-card canvases scroll with their DOM elements. */
 .result-grid { gap: 17px 28px; padding-top: 10px; }
 .result { padding-bottom: 20px; border-bottom: 1px solid var(--line); }
@@ -839,7 +797,7 @@ html[lang="en"] .page-title-zh { font: 300 .5em/1.3 var(--sans); letter-spacing:
 .result-media:hover .play, .result-media a:focus-visible .play { transform: translate(-50%, 0); }
 .pick { border-radius: 5px; height: 25px; top: 6px; right: 6px; font-size: 11px; background: var(--glass); color: var(--ink-2); border: 1px solid var(--line); }
 .pick-box { width: 16px; height: 16px; border-radius: 3px; border-color: var(--line-2); }
-.pick[aria-pressed="true"] { color: #fff; }
+.pick[aria-pressed="true"] { border-color: transparent; }
 .result-model-status { left: 50%; bottom: 4px; transform: translateX(-50%); font-size: 10px; padding: 2px 6px; white-space: nowrap; }
 .react, .react-add { border-radius: 5px; min-height: 25px; font-size: 12px; }
 .react-add { border: 0; }
@@ -928,7 +886,7 @@ button.ref-tile:hover img.is-loaded { transform: scale(1.045); }
 .ref-failed .link { font-size: 11.5px; white-space: nowrap; }
 .ref-card-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 8px; }
 .ref-card-fields .input { min-height: 30px; padding: 5px 8px; font-size: 12px; }
-.ref-name { display: flex; align-items: center; min-height: 30px; padding: 0 8px; border: 1px solid var(--line-2); border-radius: 5px; background: var(--raised); color: var(--muted); font: 11.5px/1 var(--mono); }
+.ref-name { display: flex; align-items: center; min-height: 30px; padding: 0 8px; border: 1px solid var(--field); border-radius: 5px; background: var(--raised); color: var(--muted); font: 11.5px/1 var(--mono); }
 .ref-name:focus-within { border-color: var(--ink-2); }
 .ref-name span { flex: none; }
 .ref-name input { flex: 1; min-width: 0; padding: 6px 1px; border: 0; background: none; color: var(--ink); font: inherit; outline: 0; }
@@ -945,8 +903,6 @@ button.ref-tile:hover img.is-loaded { transform: scale(1.045); }
 .ref-warn .link { margin-left: auto; font-size: 12.5px; white-space: nowrap; }
 .ref-credit-field { margin-top: 14px; }
 @media (max-width: 760px) {
-  .dir-model-content { padding-left: 0; }
-  .dir-model-summary { gap: 10px; }
   .ref-editor-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .ref-editor-foot { flex-direction: column; align-items: stretch; }
 }
@@ -961,7 +917,7 @@ button.ref-tile:hover img.is-loaded { transform: scale(1.045); }
 .task-act-ab { font: italic 600 19px/1 var(--serif); letter-spacing: -.04em; }
 .task-act-ab i { font-style: inherit; opacity: .55; margin-left: 1px; }
 .task-act b { display: block; font: 600 14px/1.35 var(--sans); white-space: nowrap; }
-.task-act small { display: block; font-size: 11.5px; line-height: 1.4; opacity: .82; white-space: nowrap; }
+.task-act small { display: block; font-size: 11.5px; line-height: 1.4; white-space: nowrap; }
 .task-act.is-judge { background: var(--accent); color: #fff; box-shadow: inset 0 1px 0 rgb(255 255 255 / 22%), var(--elev-1); }
 :root[data-theme="dark"] .task-act.is-judge { color: #191413; }
 .task-act.is-judge .task-act-mark { background: rgb(255 255 255 / 18%); }
@@ -973,8 +929,8 @@ button.ref-tile:hover img.is-loaded { transform: scale(1.045); }
 .task-act.is-off b { color: var(--ink-2); }
 
 /* Search leads every list's toolbar as a field of its own. */
-.collection-toolbar > .collection-search { flex: 0 1 260px; min-width: 160px; height: 29px; padding: 0 10px; border: 1px solid var(--card-edge); border-radius: 6px; background: var(--card-bg); box-shadow: inset 0 1px 0 var(--pvc-rim), 0 1px 2px rgb(16 16 15 / 3%); }
-.collection-toolbar > .collection-search:hover { border-color: var(--card-edge-hover); }
+.collection-toolbar > .collection-search { flex: 0 1 260px; min-width: 160px; height: 29px; padding: 0 10px; border: 1px solid var(--field); border-radius: 6px; background: var(--card-bg); box-shadow: inset 0 1px 0 var(--pvc-rim), 0 1px 2px rgb(16 16 15 / 3%); }
+.collection-toolbar > .collection-search:hover { border-color: var(--ink-2); }
 .collection-toolbar > .collection-search:focus-within { border-color: var(--ink-2); background: var(--raised); box-shadow: inset 0 1px 0 var(--pvc-rim), var(--elev-1); }
 .collection-toolbar > .collection-search input { width: 100%; outline: 0; }
 
@@ -1037,7 +993,8 @@ button.ref-tile:hover img.is-loaded { transform: scale(1.045); }
 .board .c-rank { color: var(--muted); }
 .board .c-score b { font-size: 20px; }
 .seg { padding: 3px; border: 1px solid var(--card-edge); border-radius: 6px; background: var(--surface); }
-.seg button, .seg a { border-radius: 4px; font-size: 12px; }
+.seg button, .seg a { border-radius: 4px; font-size: 12px; white-space: nowrap; }
+.collection-toolbar .seg { flex-wrap: nowrap; }
 .seg button[aria-pressed="true"], .seg a[aria-current="page"] { background-color: var(--raised); color: var(--ink); box-shadow: 0 1px 2px rgb(16 16 15 / 6%), 0 0 0 1px var(--card-edge); }
 .submit-layout { grid-template-columns: minmax(0, 1fr) 250px; gap: 30px; }
 .step h2, .step-title { font: 500 22px/1.5 var(--serif); }
@@ -1241,11 +1198,12 @@ dialog.sheet { border-radius: 12px; background: var(--raised); border-color: var
   .menu-nav { display: block; }
   .collection-toolbar { align-items: flex-start; flex-direction: column; gap: 10px; }
   .toolbar-actions { justify-content: space-between; width: 100%; }
-  .toolbar-actions .result-sort { flex: 1 1 0; min-width: 0; }
+  .toolbar-actions .result-sort { flex: 1 1 110px; min-width: 0; }
   .toolbar-actions .result-sort select { width: 100%; max-width: none; }
   .home-layout .toolbar-actions .result-sort { flex: 1 1 125px; }
   .task-layout .toolbar-actions .result-sort { flex: 1 1 140px; }
-  .dir-row { grid-template-columns: 1fr; gap: 16px; }
+  .dir-row { grid-template-columns: 1fr; gap: 8px; }
+  .dir-vendor { display: flex; align-items: baseline; gap: 10px; padding-top: 0; }
   .collection-heading { flex-wrap: wrap; gap: 12px; }
   .task-list { --task-gap: 15px; }
   .task-body { padding: 13px; }
@@ -1283,7 +1241,7 @@ dialog.sheet { border-radius: 12px; background: var(--raised); border-color: var
   .topbar:not(.sandbar)::before { inset: 0 0 -16px 0; }
   .topbar:not(.sandbar) .topbar-in { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .topbar-island { height: 38px; }
-  .topbar-left { max-width: calc(100vw - 188px); padding: 4px 12px 4px 5px; }
+  .topbar-left { max-width: calc(100vw - 222px); padding: 4px 12px 4px 5px; }
   .topbar-left .brand { height: 30px; gap: 7px; padding: 0 6px 0 1px; }
   .topbar-left .logo { width: 26px; height: 26px; }
   .topbar-left .wordmark { font-size: 13.5px; letter-spacing: .03em; }
@@ -1294,7 +1252,7 @@ dialog.sheet { border-radius: 12px; background: var(--raised); border-color: var
   .topbar-dock .locale-toggle { min-height: 30px; height: 30px; padding: 2px; }
   .topbar-dock .locale-toggle > [data-locale-zh],
   .topbar-dock .locale-toggle > [data-locale-en] { min-width: 23px; padding: 0 5.5px; font-size: 11px; }
-  .topbar-dock .theme-toggle { width: 30px; height: 30px; }
+  .topbar-dock .icon-btn { width: 32px; height: 32px; }
   .topbar:not(.sandbar) .account-btn,
   .topbar:not(.sandbar) .account-navigation { width: 38px; height: 38px; }
   .topbar:not(.sandbar) .account:has(.signed-in) { height: 38px; padding: 3px; gap: 2px; }
@@ -1428,21 +1386,25 @@ dialog.sheet { border-radius: 12px; background: var(--raised); border-color: var
   .home-motion { display: none; }
 }
 
-/* Task page and list toolbars on smaller screens. On a wide desktop the task's controls stay on one
-   line and the search gives way; when even that cannot fit, the search takes a row of its own. */
-@media (min-width: 1201px) {
-  .task-layout .collection-toolbar { flex-wrap: wrap; }
-  .task-layout .collection-toolbar > .collection-search { flex: 1 1 160px; max-width: 260px; }
-  .task-layout .toolbar-actions { flex: none; flex-wrap: nowrap; margin-left: auto; }
+/* Task page and list toolbars on smaller screens. The task's selects start narrow and share what is
+   left of the line, so the controls drop below the search only when even that cannot fit. */
+@media (min-width: 951px) {
+  .task-layout .collection-toolbar > .collection-search { flex: 0 1 200px; }
+  .task-layout .toolbar-actions { flex: 1 1 auto; }
+  .task-layout .toolbar-actions .result-sort { flex: 1 1 auto; width: max(112px, 8.6vw); max-width: 200px; }
+  .task-layout .toolbar-actions .result-sort select { width: 100%; max-width: none; }
+}
+@media (max-width: 1440px) {
+  .task-layout .toolbar-actions { justify-content: flex-start; }
 }
 @media (max-width: 1200px) {
   .result-grid:not(.is-filtering) .result.is-lead { grid-row: auto; }
   .result-grid:not(.is-filtering) .is-lead .result-media { flex: none; min-height: 0; aspect-ratio: 2.2; }
-  .task-layout .collection-toolbar { flex-wrap: wrap; }
   .task-layout .collection-toolbar > .collection-search { flex: 1 1 100%; }
 }
 @media (max-width: 950px) {
   .collection-toolbar > .collection-search { flex: none; width: 100%; }
+  .task-acts { flex: 0 1 auto; flex-wrap: wrap; max-width: 100%; }
 }
 @media (max-width: 760px) {
   .nav-sep { flex: none; width: 1px; height: 18px; margin: 0 4px; align-self: center; background: var(--line); font-size: 0; }
@@ -1482,6 +1444,20 @@ dialog.sheet { border-radius: 12px; background: var(--raised); border-color: var
   .task-act { padding-right: 10px; gap: 8px; }
   .task-act-mark { width: 30px; height: 30px; }
 }
+/* A finger needs more room than a pointer: every small control is at least 32px high. */
+@media (pointer: coarse) {
+  .btn.sm, .icon-btn, .chips .chip, .result-sort select, .collection-toolbar > .collection-search, .preview-setting button, .seg button, .seg a, .seg.task-view button, .side-prompt-head .seg button, .task-layout .toolbar-actions .seg button, .text-action, .pick, .fold-chip, .react, .react-add, .slot-x, .side-sublink, .topbar-left .brand, .topbar:not(.sandbar) .top-back, .topbar-dock .locale-toggle { min-height: 32px; }
+  .pick, .icon-btn { height: 32px; }
+  .topbar-dock .icon-btn, .slot-x, .react-add { width: 32px; height: 32px; }
+  .fold-chip { line-height: 30px; }
+  .footer-links { gap: 2px 16px; }
+  .footer-links a, .block-head .text-link, .dir-brand-source { display: inline-flex; align-items: center; min-height: 32px; }
+}
+/* System high-contrast colours drop backgrounds and shadows, so what is chosen gets an outline. */
+@media (forced-colors: active) {
+  :is(.side-link, .side-sublink, .topbar-link, .display-modes a)[aria-current="page"], :is(.side-link, .side-sublink, .chip, .seg button, .preview-setting button, .pick, .vtool, .react, .avatar-pick, .model-answer-filter)[aria-pressed="true"],
+  .seg a[aria-current="page"], .chip[aria-current="page"], .locale-toggle [aria-current="true"], .quick-row[aria-selected="true"], .category-option:has(input:checked), .domain-option:has(input:checked), .lb-strip button[aria-current="true"], .result.picked .result-media, .pane.active .pane-tag { outline: 2px solid Highlight; outline-offset: -2px; }
+}
 /* Language changes update only UI copy; the current page and its controls remain mounted. The switch
    is a two-part control: the current language sits on a pill, and either side can be picked (i18n.js). */
 .locale-toggle {
@@ -1505,12 +1481,9 @@ html[lang="en"] .wordmark { letter-spacing: 0; }
 html[lang="en"] .en-gap { margin-left: .3em; }
 html[lang="en"] .back-place { margin-left: .3em; }
 html[lang="en"] .back-place::before { content: "to "; }
-/* English labels run longer: a segment never breaks inside or between its labels, and the leaderboard
-   gives the model column the room its longer names need. */
-html[lang="en"] .seg button, html[lang="en"] .seg a { white-space: nowrap; }
+/* The leaderboard gives the model column the room its longer English names need. */
 html[lang="en"] .board .c-model { width: 30%; }
 html[lang="en"] .board .c-range { width: 14%; min-width: 120px; }
-html[lang="en"] .collection-toolbar .seg { flex-wrap: nowrap; }
 html[lang="en"] .board th { letter-spacing: .02em; }
 html[lang="en"] .home-verse { font-family: var(--sans); }
 html[lang="en"] .home-verse h1 { font-family: var(--sans); font-size: clamp(28px, 3.8vw, 58px); line-height: 1.15; }

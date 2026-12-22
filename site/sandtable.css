@@ -156,7 +156,7 @@
 .sand-library h2 { font-size:22px; }
 .sand-library p,.sand-library .sand-library-note { color:var(--muted); font-size:11px; }
 .sand-library .sand-library-note,.sand-filters { border-color:var(--line); }
-.sand-search { border-color:var(--line-2); background:var(--raised); }
+.sand-search { border-color:var(--field); background:var(--raised); }
 .sand-search span,.sand-search input,.sand-filters select { color:var(--ink-2); }
 .sand-search input::placeholder { color:var(--muted); }
 .sand-search:focus-within { outline-color:var(--ink-2); }
