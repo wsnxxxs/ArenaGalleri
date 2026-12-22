@@ -18,6 +18,7 @@ export const kindName = (kind) => KINDS[kind][english() ? 1 : 0];
 export const entryView = (e) => (english() && e.titleEn && e.bodyEn ? { title: e.titleEn, body: e.bodyEn, original: false } : { title: e.title, body: e.body, original: english() });
 const day = (iso) => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d); };
 export const shortDate = (iso) => iso.slice(5);
+const dayName = (iso) => day(iso).toLocaleDateString(locale(), { month: 'short', day: 'numeric' });
 
 // Read state is the newest entry the reader has opened the page on: "<date>#<id>".
 const stamp = (e) => `${e.publishedOn}#${e.id}`;
@@ -85,9 +86,9 @@ export function mount(root, ctx) {
     const view = entryView(e);
     const week = day(e.publishedOn).toLocaleDateString(locale(), { weekday: 'short' });
     return `<article class="changelog-entry" id="changelog-${e.id}" aria-labelledby="changelog-title-${e.id}">
-      <div class="changelog-when"><time datetime="${e.publishedOn}">${shortDate(e.publishedOn)}</time><span data-i18n-ignore>${esc(week)}</span></div>
+      <div class="changelog-when"><time datetime="${e.publishedOn}" data-i18n-ignore>${dayName(e.publishedOn)}</time><span data-i18n-ignore>${esc(week)}</span></div>
       <p class="changelog-kind"><span class="badge" data-i18n-ignore>${kindName(e.kind)}</span>${view.original ? '<span class="badge provisional">仅中文</span>' : ''}</p>
-      <div class="changelog-head"><h3 id="changelog-title-${e.id}" data-i18n-ignore>${esc(view.title)}</h3><button type="button" class="btn ghost sm changelog-copy" data-cl-copy="${e.id}" aria-label="复制这条更新的链接">${icon('link')}</button></div>
+      <div class="changelog-head"><h3 id="changelog-title-${e.id}"><a href="#/changelog/${e.id}" data-i18n-ignore>${esc(view.title)}</a></h3><button type="button" class="btn ghost sm changelog-copy" data-cl-copy="${e.id}" aria-label="复制这条更新的链接">${icon('link')}</button></div>
       <div class="changelog-body" data-i18n-ignore>${bodyHtml(view.body)}</div>
       ${linkHtml(e.link)}
     </article>`;
@@ -120,8 +121,8 @@ export function mount(root, ctx) {
     root.innerHTML = `${ctx.pageStart({
       title: '更新日志', section: '', heading: heading(), crumbs, description: '亿模亿样的新功能、改进、修复与规则调整。',
       caption: '<span class="collection-caption">按发布时间倒序</span>',
-      meta: entries ? `<dl class="side-stats">${stat('更新条数', entries.length)}${stat('最近更新', entries[0] ? shortDate(entries[0].publishedOn) : '—')}</dl>` : '',
-      nav: nav(),
+      meta: entries?.length ? `<dl class="side-stats">${stat('更新条数', entries.length)}${stat('最近更新', dayName(entries[0].publishedOn))}</dl>` : '',
+      nav: entries && !entries.length ? '' : nav(),
     })}<section class="block wrap" data-cl-list>${listHtml()}</section>${ctx.pageEnd()}`;
     setPageTitle(open ? ['更新日志', { text: entryView(open).title, original: true }, ctx.DATA.title] : ['更新日志', ctx.DATA.title]);
   }
@@ -160,7 +161,7 @@ export function mount(root, ctx) {
 
   const onClick = (event) => {
     const filter = event.target.closest('[data-cl-kind]');
-    if (filter) { kind = filter.dataset.clKind; paint(); return; }
+    if (filter) { kind = filter.dataset.clKind; paint(); $(`.changelog-nav [data-cl-kind="${kind}"]`, root).focus({ preventScroll: true }); return; }
     if (event.target.closest('[data-cl-retry]')) { entries = null; failed = false; paint(); void load(); return; }
     const copy = event.target.closest('[data-cl-copy]');
     if (copy) {

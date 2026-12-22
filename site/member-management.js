@@ -117,8 +117,10 @@ export function openMember(m, { audit = [], onSaved }) {
   const locked = lockReason(m);
   const { verified, questioned, pending, rejected } = m.works;
   const log = audit.filter((entry) => entry.action === 'role' && entry.detail?.startsWith(`${m.name} → `));
-  const sheet = openDialog({ accountBound: true, title: '管理成员', className: 'member-sheet', body: `<form novalidate>
-    <div class="member-body"><div class="member-grid">
+  let changed = () => false;
+  const sheet = openDialog({ accountBound: true, title: '管理成员', className: 'member-sheet',
+    confirmClose: () => changed() && '新的等级还没有保存。', body: `<form novalidate>
+    <div class="member-body" data-autofocus tabindex="-1"><div class="member-grid">
       <aside class="member-facts">
         <div class="member-id">${face(m)}<div><h3 data-i18n-ignore>${esc(m.nickname)}</h3><p data-i18n-ignore>@${esc(m.name)}</p></div></div>
         <dl class="facts">
@@ -150,6 +152,7 @@ export function openMember(m, { audit = [], onSaved }) {
   const form = $('form', sheet.el);
   if (locked) return;
   const submit = $('[type="submit"]', form);
+  changed = () => keyFrom(form.elements.level.value) !== level(m);
   function sync() {
     const next = keyFrom(form.elements.level.value), down = rank(next) < rank(level(m));
     $('[data-role-change]', form).innerHTML = next === level(m) ? ''

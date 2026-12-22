@@ -34,6 +34,9 @@
 /* The theme spreads from the switch as a circle (ui.js); the whole page changes as one layer. */
 :root.is-theming::view-transition-old(root), :root.is-theming::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
 :root.is-theming #app > .topbar, :root.is-theming .app-sidebar { view-transition-name: none; }
+/* The team page flies its card from one address to the next, so its old picture must not fade over it. */
+:root:has(.team-stage:is([data-mode="entering"], [data-mode="leaving"]))::view-transition-old(root),
+:root:has(.team-stage:is([data-mode="entering"], [data-mode="leaving"]))::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
 
 /* A hairline under the top edge while a navigation is still busy (motion.js). */
 .route-progress {
@@ -196,8 +199,8 @@ dialog.sheet[open]::backdrop, .auth-overlay { animation: motion-fade .32s ease b
 }
 .menu { transform-origin: top right; animation: motion-menu .26s var(--ease-out) both; }
 @keyframes motion-menu { from { opacity: 0; transform: translateY(-6px) scale(.97); } }
-.toast { transform: translate(-50%, 14px) scale(.96); transition: opacity .3s ease, transform .5s var(--ease-out); }
-.toast.show { transform: translate(-50%, 0) scale(1); }
+.toast { transform: translateY(14px) scale(.96); transition: opacity .3s ease, transform .5s var(--ease-out); }
+.toast.show { transform: none; }
 .tray { animation: motion-tray .6s var(--ease-out) both; }
 @keyframes motion-tray { from { opacity: 0; transform: translate(-50%, 24px) scale(.97); } }
 

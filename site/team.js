@@ -257,6 +257,7 @@ const MEMBERS = [
 
 const ISO_X = 55;
 const ISO_Z = -36;
+const SETTLE = 14; // seconds
 
 const english = () => locale() === 'en';
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -409,12 +410,15 @@ export function mount(root, ctx) {
   let hoveredIndex = -1;
   let hasInteracted = false;
   let destroyed = false;
-  let overviewTrigger = null;
+  let opened = false; // the overview is the history entry before this member
+  let stepping = false; // a step back is on its way
 
   // Physics & transition state.
   let rafId = 0;
   let lastTs = 0;
   let phaseTime = 0;
+  let idle = 0;
+  let inView = true;
   let stageRect = { width: 1200, height: 760 };
   let restX = 600;
   let restY = 270;
@@ -447,6 +451,7 @@ export function mount(root, ctx) {
 
   // Cached DOM references.
   let resizeObserver = null;
+  let viewObserver = null;
   let stageEl = null;
   let overviewEl = null;
   let detailRevealEl = null;
@@ -461,8 +466,8 @@ export function mount(root, ctx) {
   let strapRightEl = null;
   let strapLeftHiEl = null;
   let strapRightHiEl = null;
-  let shadowLeftEl = null;
-  let shadowRightEl = null;
+  let shadowLeftEls = [];
+  let shadowRightEls = [];
   let hintEl = null;
 
   const activeMember = () => MEMBERS[activeIndex] || MEMBERS[0];
@@ -638,11 +643,11 @@ export function mount(root, ctx) {
     const shY = 14 + lift * 12;
     const sdL = `M ${(axL + shX * 0.7).toFixed(1)} ${ay} Q ${(midLX + shX).toFixed(1)} ${(midLY + shY).toFixed(1)} ${(endLX + shX).toFixed(1)} ${(endLY + shY).toFixed(1)}`;
     const sdR = `M ${(axR + shX * 0.7).toFixed(1)} ${ay} Q ${(midRX + shX).toFixed(1)} ${(midRY + shY).toFixed(1)} ${(endRX + shX).toFixed(1)} ${(endRY + shY).toFixed(1)}`;
-    for (const el of $$('[data-shadow-left]', svgEl)) {
+    for (const el of shadowLeftEls) {
       el.setAttribute('d', sdL);
       el.style.strokeDashoffset = dashOffset;
     }
-    for (const el of $$('[data-shadow-right]', svgEl)) {
+    for (const el of shadowRightEls) {
       el.setAttribute('d', sdR);
       el.style.strokeDashoffset = dashOffset;
     }
@@ -865,8 +870,11 @@ export function mount(root, ctx) {
     renderTransitionAt(rawP);
   }
 
+  // Frames run only while something moves: a flight between the two views, or a badge on screen that
+  // was touched in the last SETTLE seconds. After that it hangs still until the pointer returns.
   function tick(ts) {
-    if (destroyed) return;
+    rafId = 0;
+    if (mode === 'overview' || (mode === 'detail' && (!inView || idle > SETTLE))) return;
     rafId = requestAnimationFrame(tick);
     if (!lastTs) { lastTs = ts; return; }
     const dt = Math.min((ts - lastTs) / 1000, 0.04);
@@ -880,7 +888,8 @@ export function mount(root, ctx) {
 
     if (mode !== 'detail') return;
 
-    const targetAngle = restAngleRad() + Math.sin(phaseTime * 1.15) * 0.008;
+    idle = dragging ? 0 : idle + dt;
+    const targetAngle = restAngleRad() + Math.sin(phaseTime * 1.15) * 0.008 * clamp((SETTLE - idle) / 4, 0, 1);
 
     if (dragging) {
       const dx = dragOffsetX - x;
@@ -917,19 +926,10 @@ export function mount(root, ctx) {
     applyDetailVisuals();
   }
 
-  function startLoop() {
-    cancelAnimationFrame(rafId);
+  function wake() {
+    idle = 0;
+    if (rafId || destroyed || reducedMotion()) return;
     lastTs = 0;
-    if (reducedMotion()) {
-      if (mode === 'detail') {
-        theta = restAngleRad();
-        omega = 0;
-        x = restX;
-        y = restY;
-        applyDetailVisuals();
-      }
-      return;
-    }
     rafId = requestAnimationFrame(tick);
   }
 
@@ -971,31 +971,50 @@ export function mount(root, ctx) {
   }
 
   function focusBackButton() {
-    if (document.activeElement === document.body || document.activeElement === overviewTrigger) {
+    if (document.activeElement === document.body || overviewEl.contains(document.activeElement)) {
       $('[data-team-back]', stageEl)?.focus({ preventScroll: true });
     }
   }
 
   function focusOverviewMember() {
     if (document.activeElement === document.body || stageEl.contains(document.activeElement)) {
-      const trigger = overviewTrigger?.isConnected ? overviewTrigger : $(`[data-roster-index="${activeIndex}"]`, stageEl);
-      trigger?.focus({ preventScroll: true });
+      $(`[data-roster-index="${activeIndex}"]`, stageEl).focus({ preventScroll: true });
     }
-    overviewTrigger = null;
   }
 
-  function openMember(index, trigger) {
-    if (index < 0 || index >= MEMBERS.length) return;
-    if (mode === 'entering' || mode === 'leaving') return;
-    clearTimeout(extractTimer);
-    overviewTrigger = trigger;
+  // The address says which view is on screen, so links, the page's own way back and the browser's
+  // all arrive here (app.js).
+  function showMember(param) {
+    stepping = false;
+    const index = memberIndexByParam(param);
+    const shown = mode === 'overview' || mode === 'leaving' ? -1 : activeIndex;
+    if (index === shown) return;
+    opened = shown < 0;
+    if (mode === 'overview') openMember(index);
+    else if (mode === 'detail' && index < 0) returnToOverview();
+    else {
+      // Moved on in the middle of a flight, or from one member straight to another.
+      clearTimeout(extractTimer);
+      anim = null;
+      if (index >= 0) activeIndex = index;
+      mode = index < 0 ? 'overview' : 'detail';
+      draw(true);
+    }
+  }
+
+  function leaveMember() {
+    if (stepping) return;
+    stepping = true;
+    if (opened) history.back();
+    else location.replace('#/team');
+  }
+
+  function openMember(index) {
     activeIndex = index;
     dragging = false;
     tiltY = 0;
     targetTiltY = 0;
 
-    const m = activeMember();
-    history.replaceState(history.state, '', `#/team/${m.id}`);
     populateDetailDom();
 
     if (reducedMotion()) {
@@ -1015,6 +1034,7 @@ export function mount(root, ctx) {
       const { cx, cy } = measureCardCenter(0, true);
       const { centerOffsetY, deckScale } = badgeGeometry();
       mode = 'entering';
+      wake();
       applyStageModeClasses();
       computeLayout(false);
       syncPageMeta();
@@ -1034,6 +1054,7 @@ export function mount(root, ctx) {
     }
 
     mode = 'entering';
+    wake();
     applyStageModeClasses();
     computeLayout(false);
     syncPageMeta();
@@ -1058,13 +1079,10 @@ export function mount(root, ctx) {
   }
 
   function returnToOverview() {
-    if (mode !== 'detail') return;
     dragging = false;
     pivotEl?.classList.remove('is-dragging');
     targetTiltY = 0;
     tiltY = 0;
-
-    history.replaceState(history.state, '', '#/team');
 
     if (reducedMotion()) {
       mode = 'overview';
@@ -1079,10 +1097,6 @@ export function mount(root, ctx) {
       return;
     }
 
-    if (window.scrollY > 0 && window.innerWidth <= 960) {
-      window.scrollTo({ top: 0, behavior: 'auto' });
-    }
-
     // Ensure overview remains cleanly hidden (all non-active cards hidden, active card extracted at its resting slot),
     // and measure the exact un-hovered resting slot center.
     hideOverviewForDetail();
@@ -1090,6 +1104,7 @@ export function mount(root, ctx) {
     const { centerOffsetY, deckScale } = badgeGeometry();
 
     mode = 'leaving';
+    wake();
     applyStageModeClasses();
     syncPageMeta();
 
@@ -1121,6 +1136,7 @@ export function mount(root, ctx) {
     markInteracted();
     omega += (theta >= restAngleRad() ? -1 : 1) * 1.65;
     vx += (Math.random() > 0.5 ? 1 : -1) * 42;
+    wake();
   }
 
   function stackCardHtml(m, i) {
@@ -1128,9 +1144,9 @@ export function mount(root, ctx) {
     const extraCls = mode === 'detail' ? (i === activeIndex ? ' is-extracted' : ' is-deck-hidden') : '';
     const posCls = i < activeIndex ? ' is-upper-card' : '';
     return `<div class="team-stack-slot${extraCls}${posCls}" data-stack-index="${i}" style="--stack-i:${i};--member-accent:${esc(m.accentColor)};z-index:${zIndex}">
-      <button type="button" class="team-stack-card team-pvc is-stacked-card" data-open-member="${i}" aria-label="${esc(m.name)}" data-i18n-ignore>
+      <div class="team-stack-card team-pvc is-stacked-card" data-open-member="${m.id}" data-i18n-ignore>
         ${pvcCardInnerHtml(m)}
-      </button>
+      </div>
     </div>`;
   }
 
@@ -1142,7 +1158,7 @@ export function mount(root, ctx) {
       return `<section class="team-roster-group" aria-label="${esc(en ? meta.en : meta.zh)}">
         <h2 class="team-roster-group-title">${esc(en ? `${meta.en}:` : `${meta.zh}：`)}</h2>
         <div class="team-roster-grid">
-          ${items.map(({ m, i }) => `<button type="button" class="team-roster-name${m.name.length >= 7 && /[\u3000-\u9fff]/.test(m.name) ? ' is-wide' : ''}" data-roster-index="${i}" data-open-member="${i}" style="--member-accent:${esc(m.accentColor)}"><span class="team-roster-dot" aria-hidden="true"></span><span class="team-roster-label">${esc(m.name)}</span></button>`).join('')}
+          ${items.map(({ m, i }) => `<a class="team-roster-name${m.name.length >= 7 && /[\u3000-\u9fff]/.test(m.name) ? ' is-wide' : ''}" href="#/team/${m.id}" data-roster-index="${i}" style="--member-accent:${esc(m.accentColor)}"><span class="team-roster-dot" aria-hidden="true"></span><span class="team-roster-label">${esc(m.name)}</span></a>`).join('')}
         </div>
       </section>`;
     }).join('');
@@ -1161,7 +1177,8 @@ export function mount(root, ctx) {
 
         <!-- Layer 1: Orthographic parallel card stack + grouped lexicographical roster -->
         <div class="team-overview${mode === 'detail' ? ' is-roster-hidden' : ''}" data-team-overview data-i18n-ignore>
-          <div class="team-deck-zone">
+          <!-- The deck repeats the roster for the pointer; keyboards and screen readers use the names. -->
+          <div class="team-deck-zone" aria-hidden="true">
             <div class="team-deck" style="--stack-count:${MEMBERS.length}">
               ${MEMBERS.map((member, i) => stackCardHtml(member, i)).join('')}
             </div>
@@ -1193,7 +1210,7 @@ export function mount(root, ctx) {
             </div>
             ${badgeInteractive ? `<p class="team-hint${hasInteracted ? ' is-hidden' : ''}" data-team-hint>${esc(en ? 'Drag or flick the badge' : '可拖拽或轻拨工牌')}</p>` : ''}
           </div>
-          <div class="team-profile-extra" data-team-profile-extra${extra ? '' : ' hidden'}>${profileExtraHtml(m)}</div>
+          <div class="team-profile-extra" data-team-profile-extra${extra ? '' : ' hidden'}>${mode === 'overview' ? '' : profileExtraHtml(m)}</div>
         </div>
 
         <!-- Layer 3: Dynamic V-lanyard SVG (multi-pass soft vector shadow avoids full-viewport SVG blur stutter) -->
@@ -1237,6 +1254,10 @@ export function mount(root, ctx) {
     }, true);
     pivotEl = $('[data-team-pivot]', root);
     pvcEl = $('[data-team-pvc]', root);
+    pivotEl.addEventListener('pointermove', onPointerMove);
+    pivotEl.addEventListener('pointerleave', onPointerLeave);
+    pivotEl.addEventListener('pointerup', finishDrag);
+    pivotEl.addEventListener('pointercancel', finishDrag);
     shadowEl = $('[data-team-shadow]', root);
     claspEl = $('[data-team-clasp]', root);
     svgEl = $('[data-team-svg]', root);
@@ -1244,8 +1265,8 @@ export function mount(root, ctx) {
     strapRightEl = $('[data-strap-right]', root);
     strapLeftHiEl = $('[data-strap-left-hi]', root);
     strapRightHiEl = $('[data-strap-right-hi]', root);
-    shadowLeftEl = $('[data-shadow-left]', root);
-    shadowRightEl = $('[data-shadow-right]', root);
+    shadowLeftEls = $$('[data-shadow-left]', root);
+    shadowRightEls = $$('[data-shadow-right]', root);
     hintEl = $('[data-team-hint]', root);
 
     resizeObserver?.disconnect();
@@ -1262,12 +1283,15 @@ export function mount(root, ctx) {
       });
       resizeObserver.observe(stageEl);
     }
+    viewObserver?.disconnect();
+    viewObserver = new IntersectionObserver((entries) => { inView = entries.at(-1).isIntersecting; if (inView && mode === 'detail') wake(); });
+    viewObserver.observe(pvcEl);
 
     computeLayout(resetPhysics);
     applyStageModeClasses();
     syncPageMeta();
     if (mode === 'detail') applyDetailVisuals();
-    startLoop();
+    wake();
   }
 
   function elasticTether(rawX, rawY) {
@@ -1303,10 +1327,8 @@ export function mount(root, ctx) {
 
   const onFocusIn = (event) => {
     if (mode !== 'overview') return;
-    const el = event.target.closest('[data-roster-index], [data-open-member]');
-    if (!el) return;
-    const idx = Number(el.dataset.rosterIndex ?? el.dataset.openMember);
-    if (Number.isInteger(idx)) syncHoverUi(idx);
+    const el = event.target.closest('[data-roster-index]');
+    if (el) syncHoverUi(Number(el.dataset.rosterIndex));
   };
 
   const onPointerDown = (event) => {
@@ -1337,6 +1359,7 @@ export function mount(root, ctx) {
     dragOffsetY = y;
     targetTiltY = 0;
 
+    wake();
     pivotEl?.classList.add('is-dragging');
     try { pvcEl?.setPointerCapture(event.pointerId); } catch { /* ignore */ }
   };
@@ -1367,18 +1390,14 @@ export function mount(root, ctx) {
       return;
     }
 
-    if (!reducedMotion() && pvcEl && event.pointerType === 'mouse') {
+    if (event.pointerType === 'mouse') {
       const rect = pvcEl.getBoundingClientRect();
-      const inside = event.clientX >= rect.left && event.clientX <= rect.right
-        && event.clientY >= rect.top && event.clientY <= rect.bottom;
-      if (inside) {
-        const nx = ((event.clientX - rect.left) / rect.width - 0.5) * 2;
-        targetTiltY = nx * 6.5;
-      } else {
-        targetTiltY = 0;
-      }
+      targetTiltY = clamp((event.clientX - rect.left) / rect.width - 0.5, -0.5, 0.5) * 13;
+      wake();
     }
   };
+
+  const onPointerLeave = () => { targetTiltY = 0; };
 
   const finishDrag = (event) => {
     if (!dragging || (event && event.pointerId !== undefined && event.pointerId !== dragPointerId)) return;
@@ -1405,19 +1424,18 @@ export function mount(root, ctx) {
     }
     const backBtn = event.target.closest('[data-team-back]');
     if (backBtn) {
-      returnToOverview();
+      leaveMember();
       return;
     }
-    const openBtn = event.target.closest('[data-open-member]');
-    if (openBtn && mode === 'overview') {
-      const idx = Number(openBtn.dataset.openMember);
-      if (Number.isInteger(idx)) openMember(idx, openBtn);
+    const card = event.target.closest('[data-open-member]');
+    if (card && mode === 'overview') {
+      location.hash = `#/team/${card.dataset.openMember}`;
       return;
     }
     const teamCrumb = event.target.closest('a[href="#/team"]');
     if (teamCrumb && mode === 'detail') {
       event.preventDefault();
-      returnToOverview();
+      leaveMember();
     }
   };
 
@@ -1430,7 +1448,7 @@ export function mount(root, ctx) {
     }
     if (event.key === 'Escape' && mode === 'detail' && (root.contains(event.target) || event.target === document.body)) {
       event.preventDefault();
-      returnToOverview();
+      leaveMember();
     }
   };
 
@@ -1447,9 +1465,6 @@ export function mount(root, ctx) {
   root.addEventListener('focusin', onFocusIn);
   root.addEventListener('pointerdown', onPointerDown);
   root.addEventListener('click', onClick);
-  window.addEventListener('pointermove', onPointerMove);
-  window.addEventListener('pointerup', finishDrag);
-  window.addEventListener('pointercancel', finishDrag);
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('localechange', relocalize);
 
@@ -1457,20 +1472,19 @@ export function mount(root, ctx) {
 
   return {
     ready: Promise.resolve(),
+    showMember,
     onPlatformChange() {},
     destroy() {
       destroyed = true;
       clearTimeout(extractTimer);
       cancelAnimationFrame(rafId);
       resizeObserver?.disconnect();
+      viewObserver.disconnect();
       root.removeEventListener('pointerover', onPointerOver);
       root.removeEventListener('pointerout', onPointerOut);
       root.removeEventListener('focusin', onFocusIn);
       root.removeEventListener('pointerdown', onPointerDown);
       root.removeEventListener('click', onClick);
-      window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', finishDrag);
-      window.removeEventListener('pointercancel', finishDrag);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('localechange', relocalize);
     },
