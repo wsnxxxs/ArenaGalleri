@@ -1157,7 +1157,11 @@ dialog.sheet { border-radius: 12px; background: var(--raised); border-color: var
 .guide-head h2 { font: 500 27px/1.5 var(--serif); }
 .vote-bar { background: var(--bg); }
 .vote-actions .btn { border-radius: 5px; }
-.vote-actions .vote:hover { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+/* The hover colour equals the picked colour: not on touch, where it sticks, nor on a question that has just come up. */
+.vote-actions .vote:hover { border-color: var(--card-edge); background: var(--card-bg); color: var(--ink-2); }
+@media (hover: hover) {
+  .vote-actions:not(.is-fresh) .vote:hover { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+}
 .arena-who { font-size: 13px; }
 .lightbox { background: rgb(12 12 11 / 97%); }
 .sand-library, .exhibition-library { background: var(--bg); }

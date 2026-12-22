@@ -14,7 +14,7 @@ function environment(timeout) {
   const e = { alive: true, DOMException, AbortController, voteController: null, readyRequest: null, state: { match: { id: 'current' }, busy: false, counted: 0, tally: {} },
     accountVersion: () => version, platform: { user: { id: 'one' }, me: { votes: 10 }, totals: { votes: 20 } },
     task: { id: 'task' }, stopGate() {}, levelOf: () => 1, curatedKnown: () => null,
-    canVote: () => true, canSkip: () => true, update() {}, drawBar() {}, syncGate() {}, live() {}, status() {}, prefetch() { e.prefetches++; }, prefetches: 0,
+    rounds: () => [], canVote: () => true, canSkip: () => true, update() {}, drawBar() {}, syncGate() {}, live() {}, status() {}, prefetch() { e.prefetches++; }, prefetches: 0,
     next() { e.nexts++; }, nexts: 0, writeWithDeadline: (write, options) => writeWithDeadline(write, { ...options, timeout }),
     toast: message => notices.push(message), performance: { now: () => 0 }, document: { hidden: false },
     hold: { mark: (...value) => deadlines.push(value), resume() {} }, later() { assert.fail('a rejected write must wait for another user action'); },

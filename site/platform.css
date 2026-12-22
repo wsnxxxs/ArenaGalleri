@@ -631,6 +631,19 @@ table.board { width: 100%; border-collapse: collapse; font-size: 13.5px; font-va
 .arena-task-go .i { width: 15px; height: 15px; transition: transform 0.25s var(--ease); }
 .arena-task a[href]:hover .arena-task-go .i { transform: translateX(3px); }
 .arena-task.is-closed a { cursor: default; opacity: 0.5; }
+.arena-more { display: flex; margin: 20px auto 0; }
+/* What was judged in this sitting: one line per pair, the picked side in ink. */
+dialog.sheet.sitting-sheet { width: min(560px, calc(100% - 32px)); }
+.sitting { max-height: min(56vh, 520px); margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.sitting li > * { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 16px; padding: 12px 4px; border-bottom: 1px solid var(--line); color: var(--ink-2); font-size: 13px; text-decoration: none; }
+.sitting a:hover { background: var(--surface-2); }
+.sitting-head { display: flex; grid-column: 1 / -1; align-items: baseline; justify-content: space-between; gap: 16px; }
+.sitting-head b { overflow: hidden; color: var(--ink); font: 550 14.5px/1.5 var(--sans); text-overflow: ellipsis; white-space: nowrap; }
+.sitting-head > span { flex: none; color: var(--ink); }
+.sitting-work { overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+.sitting-work.is-pick { color: var(--ink); }
+.sitting-work.is-pick .ab { color: var(--accent); }
+.sitting small { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
 .side-note { margin: 14px 0 0; color: var(--muted); font-size: 12px; line-height: 1.8; }
 
 /* ---- arena match ---- */
@@ -647,7 +660,7 @@ table.board { width: 100%; border-collapse: collapse; font-size: 13.5px; font-va
 .arena-pin-field { margin-top: 18px; }
 .vote-verdict .arena-tally { color: var(--accent); font: 500 12.5px var(--mono); }
 .arena-mode button { min-height: 30px; padding: 0 11px; font-size: 12.5px; white-space: nowrap; }
-.arena-mode .mode-short { display: none; }
+.arena-drawer-tools { display: none; }
 .arena-switched { position: absolute; top: 56px; left: 50%; z-index: 30; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 24px); padding: 9px 14px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--raised); box-shadow: var(--shadow); font-size: 13px; white-space: nowrap; transform: translateX(-50%); animation: arena-switched .35s var(--ease) both; }
 .arena-switched b { overflow: hidden; font: 600 14px var(--serif); text-overflow: ellipsis; }
 .arena-switched.is-gone { opacity: 0; transition: opacity .5s; pointer-events: none; }
@@ -786,6 +799,7 @@ dialog.sheet.arena-login-sheet { width: min(400px, calc(100% - 32px)); }
   display: inline-flex; flex: none; flex-direction: column; align-items: center; justify-content: center; width: 30px; height: 40px;
   border: 1.5px dashed var(--line-2); border-radius: 3px; color: var(--muted); font: 600 12px/1.25 var(--serif);
 }
+html[lang="en"] .vote-way-mark { width: 54px; height: 28px; font-size: 11.5px; }
 .is-count .vote-way-mark {
   border: 1.5px solid var(--accent); color: var(--accent); transform: rotate(-4deg);
   box-shadow: inset 0 0 0 1.5px var(--raised), inset 0 0 0 2.5px color-mix(in srgb, var(--accent) 50%, transparent);
@@ -795,11 +809,11 @@ dialog.sheet.arena-login-sheet { width: min(400px, calc(100% - 32px)); }
 .loader.blind::before { display: none; }
 .loader .loader-letter { margin-bottom: 18px; color: rgb(241 240 236 / 18%); font: italic 600 72px/1 var(--serif); }
 .loader.blind > span:last-child { margin-top: 10px; color: rgb(241 240 236 / 55%); font-size: 12.5px; }
-.arena-empty { flex: 1; align-self: center; max-width: 560px; margin: 0 auto; }
-.arena .stage:has(.arena-empty) { background: var(--bg); }
-/* A message in a pane (the trial's staff gate, a failed draw or policy read) sits on the page colour, not on the
-   dark ground kept for works, so its theme-coloured text reads in both themes. */
-.arena .pane:has(.arena-empty) { background: var(--bg); }
+/* A message that stops the round (the trial's staff gate, a failed draw, no pairs left) covers both sides. It sits
+   on the page colour, not on the dark ground kept for works, so its text reads in both themes. */
+.arena-cover { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; padding: 20px; overflow: auto; background: var(--bg); }
+.arena-empty { width: 100%; max-width: 560px; }
+.arena:has(.arena-cover) .arena-mbar { display: none; }
 .arena-prompt-text { margin: 16px 0 0; white-space: pre-wrap; word-break: break-word; color: var(--ink-2); font: 13.5px/1.85 var(--sans); }
 
 .vote-bar { flex: none; border-top: 1px solid var(--line); background: var(--surface); }
@@ -816,6 +830,16 @@ kbd { display: inline-block; min-width: 20px; padding: 0 5px; border: 1px solid 
 .vote-verdict b { font: 600 18px var(--serif); letter-spacing: 0.03em; }
 .vote-verdict span { color: var(--muted); font-size: 13px; }
 .vote-in.is-result .btn.primary kbd { border-color: color-mix(in srgb, currentColor 30%, transparent); background: transparent; color: inherit; }
+.vote-bar:focus { outline: none; }
+.vote-bar:focus-visible { box-shadow: inset 0 0 0 2px var(--ink); }
+.reveal-rows { display: none; }
+/* While a work has the keyboard the keycaps fade, and the status says how to get the shortcuts back. */
+.keys-note { display: none; }
+@media (hover: hover) and (min-width: 861px) {
+  .keys-away .vote-actions kbd { opacity: 0.35; }
+  .keys-away .keys-note { display: inline; }
+  .keys-note::before { content: " · "; }
+}
 
 /* ---- submit ---- */
 .submit-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 56px; align-items: start; }
@@ -1238,15 +1262,30 @@ dialog.sheet.work-manage-sheet { width: min(1040px, calc(100% - 40px)); overflow
   .band-item:first-child { border-top: 0; }
   .arena-task a { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; }
   .arena-task .num { grid-column: 1 / -1; }
-  .arena-task-meta { display: none; }
+  .arena-task-meta, .arena-task:not(.is-closed) .arena-task-go span { display: none; }
+  .collection-toolbar .toolbar-actions:has([data-arena-sort]) { width: auto; }
+  .collection-toolbar > [data-arena-meta] { flex: 1; }
   /* One work at a time; the hidden one keeps running so switching back loses nothing. While the
      pair is anonymous the switch row carries the label and reload, so the pane head is not repeated. */
   .arena-mbar { display: flex; flex: none; align-items: center; gap: 8px; margin: 8px 8px 0 12px; }
   .arena-switch { display: flex; flex: 1; gap: 2px; }
   .arena-switch button { display: inline-flex; flex: 1; align-items: center; justify-content: center; gap: 4px; }
   .arena-switch i { margin-left: 4px; }
-  .arena:not(.is-revealed) .arena-head { display: none; }
+  .arena-switch button, .arena-mbar .pane-close { min-height: 40px; }
+  .arena-mbar .pane-close { width: 40px; }
+  .arena .arena-head { display: none; }
   .arena.is-revealed .arena-mbar .pane-close { display: none; }
+  /* The result names both works; the name of the one on view is marked, a tap shows the other. */
+  .reveal-rows { display: grid; gap: 2px; margin: 0 -4px; }
+  .reveal-row { position: relative; display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; }
+  .reveal-side { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; min-height: 42px; padding: 0 8px 0 4px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font-size: 14px; text-align: left; }
+  .reveal-side[aria-pressed="true"] { background: var(--surface-2); }
+  .reveal-side b { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+  .reveal-side .badge { flex: none; margin: 0; }
+  .reveal-row .reactions { flex: none; flex-wrap: nowrap; }
+  .reveal-row > .pane-close { width: 40px; height: 40px; }
+  .reveal-row .arena-seal.is-leaving { left: 34px; right: 0; }
+  .guide-open :is(.arena-why, .arena-switched) { display: none; }
   .arena .stage.arena-stage { flex-direction: row; margin-top: 8px; }
   .arena-pane { position: absolute; inset: 0; }
   .arena[data-side="a"] .arena-pane[data-side="b"], .arena[data-side="b"] .arena-pane[data-side="a"] { visibility: hidden; pointer-events: none; }
@@ -1254,11 +1293,10 @@ dialog.sheet.work-manage-sheet { width: min(1040px, calc(100% - 40px)); overflow
   .vote-status { text-align: center; }
   .vote-actions { justify-content: center; }
   .btn.vote { flex: 1; min-width: 0; padding: 0 8px; }
-  .btn.vote kbd { display: none; }
-  .vote-skip { justify-self: center; }
+  .vote-actions kbd { display: none; }
+  .vote-skip { justify-self: center; min-height: 32px; }
   .vote-in.is-result { grid-template-columns: 1fr; }
-  .vote-in.is-result .vote-actions .btn { flex: 1; }
-  .arena-head .reactions { display: none; }
+  .vote-in.is-result .vote-actions .btn { flex: 1; min-height: 44px; }
   .arena-layout, .arena-fit { display: none; }
   .work-row { grid-template-columns: 120px minmax(0, 1fr); }
   .work-side { grid-column: 1 / -1; flex-direction: row; align-items: center; justify-content: space-between; }
@@ -1284,10 +1322,14 @@ dialog.sheet.work-manage-sheet { width: min(1040px, calc(100% - 40px)); overflow
   .trial-bar .seg button { padding: 0 10px; }
   .work-row { grid-template-columns: 96px minmax(0, 1fr); gap: 14px; }
   .work-main h3 { font-size: 15.5px; }
-  .arena .vtool-text { display: none; }
-  .arena-mode .mode-long, .arena-scope { display: none; }
-  .arena-mode .mode-short { display: inline; }
-  .arena-mode button { padding: 0 8px; }
+  /* The header keeps the way back, the question and its prompt; the other tools move into the prompt drawer. */
+  .arena .vbar :is(.arena-mode, [data-board], .theme-toggle, .locale-toggle), .arena-scope { display: none; }
+  .arena .arena-prompt-open { width: auto; height: 40px; padding: 0 10px; border-color: var(--line); }
+  .arena .vbar .arena-prompt-open .vtool-text { display: inline; }
+  .arena-drawer-tools { display: flex; align-items: center; gap: 6px; margin-top: 14px; }
+  .arena-drawer-tools .arena-mode { flex: 1; }
+  .arena-drawer-tools .arena-mode button { flex: 1; min-height: 34px; }
+  .arena-drawer-tools .vtool { min-width: 38px; height: 38px; }
   .group-head p { flex-basis: 100%; }
 }
 
@@ -1326,7 +1368,16 @@ dialog.sheet.work-manage-sheet { width: min(1040px, calc(100% - 40px)); overflow
    These base rules dock the card below the work, which is what narrow screens use. On wide screens the
    trial build floats it over the pair instead (the q-float rules further down). */
 .vote-in.vote-q { grid-template-areas: "head head head" "text text text" "hint hint hint" "status actions links"; gap: 6px 20px; padding-top: 10px; }
-.q-head { grid-area: head; display: flex; align-items: center; gap: 14px; color: var(--muted); font: 500 12px var(--mono); }
+.q-head { grid-area: head; display: flex; align-items: center; gap: 14px; color: var(--muted); font: 500 12px var(--sans); }
+.q-steps { display: flex; align-items: center; margin: 0; padding: 0; list-style: none; white-space: nowrap; }
+.q-steps li { display: flex; align-items: center; gap: 6px; }
+.q-steps li + li::before { content: ""; width: 22px; height: 1px; margin: 0 4px 0 10px; background: var(--line-2); }
+.q-steps i { display: grid; place-items: center; width: 17px; height: 17px; border: 1px solid var(--line-2); border-radius: 50%; font: 500 10.5px/1 var(--mono); }
+.q-steps .i { width: 15px; height: 15px; }
+.q-steps [aria-current] { color: var(--ink); }
+.q-steps [aria-current] i { border-color: var(--inv); background: var(--inv); color: var(--inv-ink); }
+.q-steps small { color: var(--muted); font-size: 11.5px; font-weight: 400; }
+.q-note { overflow: hidden; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
 .q-text { grid-area: text; margin: 2px 0 0; font: 600 clamp(17px, 1.8vw, 21px)/1.4 var(--serif); text-align: center; text-wrap: balance; }
 .q-hint { grid-area: hint; margin: 0; color: var(--ink-2); font-size: 13px; text-align: center; }
 .q-hint span { color: var(--muted); }
@@ -1353,9 +1404,12 @@ dialog.sheet.work-manage-sheet { width: min(1040px, calc(100% - 40px)); overflow
 .vote-q.is-compact .q-toggle { margin-left: 0; }
 .vote-q.is-compact .q-hint { flex-basis: 100%; text-align: left; }
 @media (max-width: 860px) {
-  .vote-in.vote-q { grid-template-columns: 1fr; grid-template-areas: "head" "text" "hint" "actions" "status" "links"; gap: 8px; }
+  .vote-in.vote-q { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "head head" "text text" "hint hint" "actions actions" "status links"; gap: 8px 14px; }
   .vote-q .btn.vote { min-width: 0; }
-  .q-links { justify-content: center; }
+  .vote-q .vote-status { text-align: left; }
+  .q-links .link, .vote-status .link { min-height: 32px; }
+  .vote-status [data-look]:not([hidden]) ~ [data-auth] { display: none; }
+  .q-toggle { min-height: 32px; }
   .vote-q.is-compact .q-text { flex-basis: calc(100% - 64px); }
   .vote-q.is-compact .vote-actions, .vote-q.is-compact .vote-status { flex-basis: 100%; }
   /* Before the pair arrives there is no question to fold to, so the docked card shows no toggle. */
@@ -1365,7 +1419,7 @@ dialog.sheet.work-manage-sheet { width: min(1040px, calc(100% - 40px)); overflow
    beside the prompt drawer when that is open. Folded, it shrinks to one line with the step, the question
    and the status. A click anywhere on that line opens it again, and the keys still answer. */
 @media (min-width: 861px) {
-  .arena.q-float .vote-bar {
+  .arena.q-float .vote-bar:not(:empty) {
     position: absolute; inset: auto 0 calc(18px + env(safe-area-inset-bottom)); z-index: 30;
     width: min(580px, calc(100% - 40px)); margin-inline: auto; overflow: hidden;
     border: 1px solid var(--line-2); border-radius: var(--radius); background: var(--raised); box-shadow: var(--shadow-lg);
@@ -1377,11 +1431,12 @@ dialog.sheet.work-manage-sheet { width: min(1040px, calc(100% - 40px)); overflow
   .q-float .vote-gate { top: 0; }
   .q-float .vote-in:not(.is-result) { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "actions actions" "status links"; gap: 0; padding: 12px 16px 10px; }
   .q-float .vote-in.vote-q { grid-template-areas: "head head" "text text" "hint hint" "actions actions" "status links"; }
-  .q-float .q-head { flex-wrap: wrap; justify-content: center; gap: 2px 12px; padding: 0 72px; font-size: 11.5px; text-align: center; }
+  .q-float .q-head { padding-right: 62px; }
+  .q-float .q-note { flex: 1; text-align: right; }
   .q-float .q-head .q-toggle { position: absolute; top: 8px; right: 8px; }
   .q-float .q-toggle { border-color: transparent; color: var(--muted); }
   .q-float .q-toggle:hover { border-color: transparent; background: var(--surface-2); color: var(--ink); }
-  .q-float .q-text { margin-top: 4px; font-size: 19px; }
+  .q-float .q-text { margin-top: 10px; font-size: 19px; }
   .q-float .q-hint { margin-top: 2px; }
   .q-float .vote-in:not(.is-result) > .vote-actions { grid-area: actions; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
   .q-float .vote-in .btn.vote { min-width: 0; min-height: 40px; padding: 0 8px; font-size: 13.5px; }
@@ -1429,7 +1484,7 @@ dialog.sheet.work-manage-sheet { width: min(1040px, calc(100% - 40px)); overflow
 }
 @keyframes q-flip { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .arena.q-float .vote-bar, .q-text.is-new, .vote-in.is-flip { animation: none; }
+  .arena.q-float .vote-bar:not(:empty), .q-text.is-new, .vote-in.is-flip { animation: none; }
   .q-text.is-flash { animation: q-flash-still 0.9s ease both; }
 }
 
@@ -1572,15 +1627,14 @@ dialog.sheet.challenge-sheet { width: min(400px, calc(100% - 32px)); }
 @keyframes home-news-in { from { opacity: 0; } }
 
 /* Announcement history and publishing dialog. */
-.announcement-dialog { width: min(960px, calc(100% - 32px)); max-width: none; max-height: 88dvh; padding: 0; overflow: hidden; border: 1px solid var(--line-2); border-radius: 16px; background: var(--raised); color: var(--ink); box-shadow: var(--shadow-lg); }
+.announcement-dialog { width: min(960px, calc(100% - 32px)); max-width: none; max-height: 88dvh; padding: 0; overflow: hidden; border: 1px solid var(--line-2); border-radius: 10px; background: var(--raised); color: var(--ink); box-shadow: var(--shadow-lg); }
 .announcement-dialog::backdrop { background: rgb(10 10 9 / 67%); backdrop-filter: blur(3px); }
 .announcement-shell { display: flex; flex-direction: column; min-height: min(610px, 80dvh); max-height: 88dvh; }
 .announcement-head { display: flex; align-items: center; justify-content: space-between; gap: 20px; flex: none; padding: 22px 28px 18px; border-bottom: 1px solid var(--line); }
-.announcement-eyebrow { margin: 0 0 3px; color: var(--accent); font: 650 11px/1.4 var(--sans); letter-spacing: .1em; }
-.announcement-head h2 { margin: 0; font: 600 24px/1.25 var(--serif); }
+.announcement-head h2 { margin: 0; outline: none; font: 600 24px/1.25 var(--serif); }
 .announcement-head-actions { display: flex; gap: 8px; }
 .announcement-icon { display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink-2); cursor: pointer; }
-.announcement-icon:hover { border-color: var(--accent); color: var(--accent); }
+.announcement-icon:hover { border-color: var(--ink-2); color: var(--ink); }
 .announcement-icon .i { width: 17px; height: 17px; }
 .announcement-layout { display: grid; grid-template-columns: 236px minmax(0, 1fr); flex: 1; min-height: 0; }
 .announcement-history { overflow: auto; padding: 20px 12px; border-right: 1px solid var(--line); background: var(--surface); }
@@ -1588,11 +1642,11 @@ dialog.sheet.challenge-sheet { width: min(400px, calc(100% - 32px)); }
 .announcement-history h3 small { color: var(--muted); font: 12px var(--mono); }
 .announcement-history button { display: flex; flex-direction: column; gap: 6px; width: 100%; margin: 0 0 4px; padding: 11px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--ink-2); text-align: left; cursor: pointer; }
 .announcement-history button:hover { background: var(--surface-2); }
-.announcement-history button[aria-current="true"] { background: var(--accent-soft); color: var(--ink); box-shadow: inset 3px 0 var(--accent); }
-.announcement-history time { color: var(--accent); font: 600 11px var(--mono); }
+.announcement-history button[aria-current="true"] { background: var(--surface-2); color: var(--ink); }
+.announcement-history time { color: var(--muted); font: 11px var(--mono); }
 .announcement-history button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .announcement-article { min-width: 0; overflow: auto; padding: 34px 40px 48px; }
-.announcement-article > time { color: var(--accent); font: 600 12px var(--mono); }
+.announcement-article > time { color: var(--muted); font: 12px var(--mono); }
 .announcement-article > h3 { margin: 10px 0 24px; font: 600 clamp(24px, 3vw, 32px)/1.35 var(--serif); }
 .announcement-markdown { max-width: 72ch; color: var(--ink-2); font-size: 15px; line-height: 1.8; overflow-wrap: anywhere; }
 .announcement-markdown > :first-child { margin-top: 0; }
@@ -1600,12 +1654,12 @@ dialog.sheet.challenge-sheet { width: min(400px, calc(100% - 32px)); }
 .announcement-markdown ul, .announcement-markdown ol { padding-left: 1.5em; }
 .announcement-markdown h1, .announcement-markdown h2, .announcement-markdown h3, .announcement-markdown h4, .announcement-markdown h5, .announcement-markdown h6 { margin: 1.4em 0 .5em; color: var(--ink); font: 650 1.25em/1.45 var(--sans); }
 .announcement-markdown h1 { font-size: 1.55em; }.announcement-markdown h2 { font-size: 1.35em; }
-.announcement-markdown blockquote { padding: 4px 0 4px 16px; border-left: 3px solid var(--accent); color: var(--muted); }
+.announcement-markdown blockquote { padding: 4px 0 4px 16px; border-left: 2px solid var(--line-2); color: var(--muted); }
 .announcement-markdown blockquote p { margin: 0; }
 .announcement-markdown code { padding: 2px 5px; border-radius: 4px; background: var(--surface-2); color: var(--ink); font: .88em var(--mono); }
 .announcement-markdown pre { overflow: auto; padding: 14px 16px; border-radius: 8px; background: var(--surface-2); }
 .announcement-markdown pre code { padding: 0; background: none; line-height: 1.6; }
-.announcement-markdown a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.announcement-markdown a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 .announcement-markdown img { display: block; max-width: 100%; height: auto; margin: 1em 0; border-radius: 8px; }
 .announcement-markdown hr { margin: 1.8em 0; border: 0; border-top: 1px solid var(--line); }
 .announcement-table { max-width: 100%; overflow-x: auto; margin: 1em 0; }
@@ -1613,7 +1667,6 @@ dialog.sheet.challenge-sheet { width: min(400px, calc(100% - 32px)); }
 .announcement-markdown th, .announcement-markdown td { padding: 6px 10px; border: 1px solid var(--line-2); }
 .announcement-markdown th { background: var(--surface-2); color: var(--ink); }
 .announcement-footer { display: flex; justify-content: flex-end; gap: 10px; flex: none; padding: 18px 28px; border-top: 1px solid var(--line); }
-.announcement-footer .btn.primary, .announcement-compose-actions .btn.primary { border-color: var(--accent); background: var(--accent); color: var(--inv-ink); }
 .announcement-empty { display: grid; place-items: center; flex: 1; color: var(--muted); }
 .announcement-compose { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); flex: 1; min-height: 0; }
 .announcement-compose-fields, .announcement-compose-preview { min-width: 0; overflow: auto; padding: 24px 28px; }

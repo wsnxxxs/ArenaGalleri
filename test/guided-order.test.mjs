@@ -15,11 +15,12 @@ function guided(match) {
   const e = { alive: true, guided: true, DOMException, AbortController, voteController: null, readyRequest: null, el: {},
     state: { match: { id: 'pair', minViewSeconds: 5, ...match }, busy: false, result: null, counted: 0, tally: {}, step: 'overall', aspectPick: null, overallPick: null, compact: false, seen: { a: true, b: true } },
     accountVersion: () => 1, platform: { user: { id: 'staff' }, me: { votes: 0 }, totals: { votes: 0 } }, task: { id: 'task' },
-    $: (selector) => (selector === '#lightbox' ? { hidden: true } : selector === 'dialog[open]' ? null : { contains: () => false, focus() {} }),
+    $: (selector) => (selector === '#lightbox' ? { hidden: true } : selector.startsWith('dialog[open]') ? null : { contains: () => false, focus() {} }),
     document: { hidden: false, activeElement: null }, performance: { now: () => 0 },
     canVote: () => true, canSkip: () => true, bothReady: () => true, voteWait: () => 0, mobile: () => false,
     stopGate() {}, update() {}, drawBar() {}, syncGate() {}, status: () => '', prefetch() {}, next() {}, toast() {}, levelOf: () => 2, curatedKnown: () => null,
     live: (text) => said.push(text), writeWithDeadline, hold: { mark() {}, resume() {} },
+    rounds: () => [],
     api(path, options) { votes.push(JSON.parse(JSON.stringify({ path, body: options.body }))); return Promise.resolve({ counted: false, reason: 'trial', choice: options.body.choice }); },
   };
   vm.runInNewContext(constant('PICKS') + constant('OVERALL') + chunk('  const owns =', '\n  const later')
