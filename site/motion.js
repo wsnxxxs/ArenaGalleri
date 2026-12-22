@@ -49,6 +49,8 @@ const ENTER = [
 // A screen that only holds the place of a page; replacing it is that page's real arrival. The
 // static intro is the opening card shown while the app loads (index.html, motion.css).
 const PLACEHOLDER = '.static-intro, .catalog-status, .home-pending, .empty-page > .muted:only-child';
+// The opening card shows itself only when loading lingers; until then there is nothing to fade from.
+const introSeen = (intro) => intro.firstElementChild && Number(getComputedStyle(intro.firstElementChild).opacity) > 0.05;
 const seen = new WeakSet();
 let sidebarTitle = null;
 const inView = (el) => {
@@ -96,7 +98,7 @@ export function scene(root, { navigation = false, from = '' } = {}) {
   const placeholder = root.querySelector(PLACEHOLDER);
   const fresh = moving && (navigation || Boolean(placeholder));
   const kind = !moving ? null : from ? 'navigate' : !placeholder ? null
-    : from === '' ? placeholder.matches('.static-intro') && !document.documentElement.dataset.entry ? 'open' : null
+    : from === '' ? placeholder.matches('.static-intro') && !document.documentElement.dataset.entry && introSeen(placeholder) ? 'open' : null
       : from === null ? 'swap' : null;
   // What a loading screen and its page both show stays still; only what is new rises in.
   const kept = new Set(kind === 'swap' ? [...root.querySelectorAll(ENTER)].map(spot) : []);

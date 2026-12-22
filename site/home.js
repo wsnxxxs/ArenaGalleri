@@ -6,7 +6,12 @@ import { latestAnnouncement, announcementShortDate } from './announcements.js';
 
 // Platform not ruled out: the news pill's row is held open even before there is anything to show.
 const newsSpace = () => ['loading', 'ready'].includes(catalogState());
-const time = (r) => Date.parse(r.addedAt) || 0;
+// Sorting asks for the same few thousand dates again and again; each is parsed once.
+const times = new Map();
+const time = ({ addedAt }) => {
+  if (!times.has(addedAt)) times.set(addedAt, Date.parse(addedAt) || 0);
+  return times.get(addedAt);
+};
 // Short tab names: "机械键盘 · 交互式产品配置器" → "机械键盘".
 const shortTitle = (t) => t.title.split(' · ')[0];
 // 36 → 三十六, so the count reads in the same register as 「回字有四样写法」.
@@ -75,7 +80,11 @@ const pick = (list, recent = []) => {
   const pool = list.filter((item) => !recent.includes(item));
   return pool[Math.floor(Math.random() * pool.length)];
 };
-
+const typeface = (verse) => document.fonts.load(`1em "${FACES[verse[3]]}"`).catch(() => {});
+// The couplet that opens a visit is picked as this module arrives, so its typeface is on its way
+// before the page is drawn.
+const OPENING = pick(VERSES);
+if (locale() !== 'en' && /^#?\/?$/.test(location.hash)) void typeface(OPENING);
 
 // Spiral thumbs-up poster art (adapted from spiral-thumb.html) + WeChat reward QR card.
 const SUPPORT_QR_SRC = 'assets/support-qr.jpg';
@@ -229,7 +238,7 @@ function mountSpiralCanvas(canvas) {
   if (!canvas) return () => {};
   const ctx = canvas.getContext('2d', { alpha: false });
   if (!ctx) return () => {};
-  let disposed = false, painted = false, fallbackImg = null;
+  let disposed = false, painted = false, asked = false, fallbackImg = null;
   const drawFallback = () => {
     if (disposed || !fallbackImg?.complete || !fallbackImg.naturalWidth) return;
     const box = canvas.getBoundingClientRect();
@@ -244,6 +253,7 @@ function mountSpiralCanvas(canvas) {
   };
   const render = () => {
     if (disposed) return;
+    asked = true;
     const box = canvas.getBoundingClientRect();
     if (box.width < 20 || box.height < 20) return;
     const scanlines = buildSpiralScanlines();
@@ -278,18 +288,18 @@ function mountSpiralCanvas(canvas) {
     }
     painted = true;
   };
-  const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(render) : null;
+  const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { if (asked) render(); }) : null;
   observer?.observe(canvas);
-  const idle = typeof requestIdleCallback === 'function'
-    ? requestIdleCallback(render, { timeout: 600 })
-    : setTimeout(render, 120);
+  // This card starts out of sight, so its drawing waits for a quiet moment after the page has settled
+  // (turning to the card draws it at once).
+  const idle = globalThis.requestIdleCallback ?? ((callback) => setTimeout(callback, 50));
+  const warm = setTimeout(() => idle(() => { if (!disposed) { buildSpiralScanlines(); idle(render); } }), 2500);
   return {
     paint: render,
     destroy() {
       disposed = true;
       observer?.disconnect();
-      if (typeof cancelIdleCallback === 'function') cancelIdleCallback(idle);
-      else clearTimeout(idle);
+      clearTimeout(warm);
     },
   };
 }
@@ -352,6 +362,7 @@ function bindHeroCarousel(root) {
     if (index === 1) spiral?.paint?.();
     $$('[role="tab"][data-hero-card]', shell).forEach((tab) => {
       tab.setAttribute('aria-selected', String(+tab.dataset.heroCard === index));
+      tab.tabIndex = +tab.dataset.heroCard === index ? 0 : -1;
     });
     $$('[data-hero-card-prev]', shell).forEach((btn) => { btn.disabled = index <= 0; });
     $$('[data-hero-card-next]', shell).forEach((btn) => { btn.disabled = index >= slides.length - 1; });
@@ -369,12 +380,11 @@ function bindHeroCarousel(root) {
   const onKeydown = (event) => {
     const tabs = $$('[role="tab"][data-hero-card]', shell);
     const at = tabs.indexOf(document.activeElement);
-    const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
-    if (at < 0 || !step) return;
+    const next = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1 }[event.key];
+    if (at < 0 || next === undefined) return;
     event.preventDefault();
-    const next = Math.max(0, Math.min(tabs.length - 1, at + step));
     apply(next);
-    tabs[next]?.focus();
+    tabs[index].focus();
   };
   let touchStart = null;
   const onTouchStart = (event) => {
@@ -471,8 +481,14 @@ export function mount(root, ctx) {
   const shotOf = (t, r) => r.previewMode === 'screenshot'
     ? previewScreenshotOf(t, r)
     : r.previewPoster || previewScreenshotOf(t, r);
-  const answersOf = (t) => t.results.filter((r) => ctx.interactive(r) && shotOf(t, r))
-    .sort((a, b) => (a.status === 'verified' ? 0 : 1) - (b.status === 'verified' ? 0 : 1) || time(b) - time(a));
+  // Kept until the catalog brings a new list of works: the tabs, the deck and the strip all ask for them.
+  let answers = new Map(), answersFrom = null;
+  const answersOf = (t) => {
+    if (answersFrom !== platform.works) { answers = new Map(); answersFrom = platform.works; }
+    if (!answers.has(t)) answers.set(t, t.results.filter((r) => ctx.interactive(r) && shotOf(t, r))
+      .sort((a, b) => (a.status === 'verified' ? 0 : 1) - (b.status === 'verified' ? 0 : 1) || time(b) - time(a)));
+    return answers.get(t);
+  };
   // Each couplet sets a handful of old variants against the answers, so only questions with more than four lead.
   const decksOf = (tasks) => tasks.filter((t) => answersOf(t).length > 4).sort((a, b) => answersOf(b).length - answersOf(a).length);
   let decks = decksOf(catalogReady() ? ctx.DATA.tasks : ctx.heroArchive());
@@ -543,9 +559,9 @@ export function mount(root, ctx) {
     if (image.complete) fit();
   });
   // Two matching copies make the strip loop without a jump. Only the first is keyboard-focusable.
-  const stripMarkup = () => [false, true].map((copy) => `<div class="home-stream-group"${copy ? ' aria-hidden="true"' : ''}>${recentOf().map(({ task, work }) =>
+  const stripMarkup = (recent = recentOf()) => [false, true].map((copy) => `<div class="home-stream-group"${copy ? ' aria-hidden="true"' : ''}>${recent.map(({ task, work }) =>
     `<div class="home-stream-item">${windowCard(task, work, copy ? ' tabindex="-1"' : '')}<span data-i18n-ignore class="home-stream-task">${esc(shortTitle(task))}</span></div>`).join('')}</div>`).join('');
-  const tabsMarkup = (selected = 0) => decks.map((t, i) => `<button class="home-tab" role="tab" aria-selected="${i === selected}" data-home-tab="${i}"><small>${String(i + 1).padStart(2, '0')}</small><span data-i18n-ignore>${esc(shortTitle(t))}</span><span class="home-tab-count">${answersOf(t).length}</span></button>`).join('');
+  const tabsMarkup = (selected = 0) => decks.map((t, i) => `<button class="home-tab" role="tab" aria-selected="${i === selected}" tabindex="${i === selected ? 0 : -1}" data-home-tab="${i}"><small>${String(i + 1).padStart(2, '0')}</small><span data-i18n-ignore>${esc(shortTitle(t))}</span><span class="home-tab-count">${answersOf(t).length}</span></button>`).join('');
   const statusMarkup = () => `${proofMarkup()}<span class="home-connection" role="status">${connectionMarkup()}</span>`;
   // Keep the last generated markup, since image fitting, translation and tab
   // animation legitimately change the live DOM after it has been rendered.
@@ -670,10 +686,11 @@ export function mount(root, ctx) {
         current = Math.max(0, decks.findIndex((t) => t.id === selectedId));
         const nextTabs = tabsMarkup();
         if (nextTabs !== lastTabs) {
-          const left = tabList.scrollLeft;
+          const left = tabList.scrollLeft, held = tabList.contains(document.activeElement);
           tabList.innerHTML = tabsMarkup(current);
           lastTabs = nextTabs;
           tabList.scrollLeft = left;
+          if (held) tabList.children[current]?.focus({ preventScroll: true });
           tabList.children[current]?.style.setProperty('--progress', autoQuestion ? String(Math.min(elapsed / QUESTION, 1)) : '1');
         }
         // The first questions with enough answers fill the hero that opened empty.
@@ -711,13 +728,21 @@ export function mount(root, ctx) {
     verse.querySelector('.home-cite').textContent = locale() === 'en' ? 'ArenaGalleri · Compare AI models' : source;
     verse.style.setProperty('--len', String(Math.max([...a].length, [...`${pre}${count}${post}。`].length)));
   };
-  // The next couplet fades in once its typeface has loaded (or after 1.2s), so it never flashes in a fallback font.
+  // The next couplet fades in once its typeface has loaded (or after 1.2s), so it never flashes in a
+  // fallback font. The first one is what the reader came to see, so it waits 0.3s at most.
   const turn = (n) => {
-    const next = pick(VERSES, sung);
+    const opening = !sung.length, next = opening ? OPENING : pick(VERSES, sung);
     sung.push(next);
     if (sung.length > 8) sung.shift();
     const id = ++turning, wait = (ms) => new Promise((done) => setTimeout(done, ms));
-    const loaded = Promise.race([document.fonts.load(`1em "${FACES[next[3]]}"`).catch(() => {}), wait(1200)]);
+    const loaded = Promise.race([typeface(next), wait(opening ? 300 : 1200)]);
+    if (opening) {
+      sing(n, next);
+      const enter = () => { if (id === turning) verse.classList.remove('is-turning'); };
+      if (locale() === 'en' || document.fonts.check(`1em "${FACES[next[3]]}"`)) enter();
+      else loaded.then(enter);
+      return;
+    }
     verse.classList.add('is-turning');
     Promise.all([loaded, wait(reducedMotion() || !verse.dataset.face ? 0 : SWAP)]).then(() => {
       if (id !== turning) return;
@@ -753,16 +778,17 @@ export function mount(root, ctx) {
     const t = decks[i], works = answersOf(t);
     $$('[data-home-tab]', root).forEach((tab, k) => {
       tab.setAttribute('aria-selected', String(k === i));
+      tab.tabIndex = k === i ? 0 : -1;
       tab.style.setProperty('--progress', k === i && autoQuestion ? '0' : '1');
     });
     // The headline and the number in the button follow the question in the deck.
     turn(works.length);
     cta.querySelector('[data-home-n]').textContent = translate('看看这 {count} 种', { count: works.length });
     cta.hidden = false;
-    const selected = tabList.children[i];
-    tabList.scrollTo({ left: selected.offsetLeft - tabList.offsetLeft - 24, behavior: reducedMotion() ? 'auto' : 'smooth' });
     cta.href = ctx.taskHref(t);
-    const motion = !reducedMotion(), old = cards, id = ++dealt;
+    const old = cards, id = ++dealt, motion = !reducedMotion() && old.length > 0;
+    const selected = tabList.children[i];
+    tabList.scrollTo({ left: selected.offsetLeft - tabList.offsetLeft - 24, behavior: motion ? 'smooth' : 'auto' });
     // The old deck leaves front card first, above the new one; the slip changes as the couplet does.
     old.forEach((card, k) => {
       if (!motion) return card.remove();
@@ -771,15 +797,18 @@ export function mount(root, ctx) {
       card.animate([{ ...now(card), zIndex: z }, { transform: OUT, filter: 'brightness(1)', opacity: '0', zIndex: z }],
         { duration: LEAVE, delay: k * 60, easing: EXIT, fill: 'forwards' }).finished.then(() => card.remove(), () => {});
     });
-    slip.classList.toggle('is-turning', motion && old.length > 0);
-    setTimeout(() => {
+    slip.classList.toggle('is-turning', motion);
+    const relabel = () => {
       if (id !== dealt) return;
       slip.href = ctx.taskHref(t);
       slip.querySelector('b').textContent = t.title;
       slip.querySelector('.home-slip-text').textContent = promptLine(t);
       slip.classList.remove('is-turning');
-    }, motion && old.length ? SWAP : 0);
-    // The new deck rises from behind, back cards first, so the front card is the last to settle.
+    };
+    if (motion) setTimeout(relabel, SWAP);
+    else relabel();
+    // The new deck rises from behind, back cards first, so the front card is the last to settle. The
+    // deck a visit opens on is already in place: the page itself is arriving.
     const fresh = document.createElement('template');
     fresh.innerHTML = works.slice(0, SLOTS.length).map((w, k) => windowCard(t, w, '', k === 0)).join('');
     cards = [...fresh.content.children];
@@ -787,7 +816,7 @@ export function mount(root, ctx) {
     cards.forEach(fitPosters);
     place();
     if (motion) cards.forEach((card, k) => card.animate([{ transform: BEHIND, filter: 'brightness(.4)', opacity: '0' }, slot(k)],
-      { duration: MOVE, delay: (old.length ? 180 : 0) + (cards.length - 1 - k) * 90, easing: EASE, fill: 'backwards' }));
+      { duration: MOVE, delay: 180 + (cards.length - 1 - k) * 90, easing: EASE, fill: 'backwards' }));
   };
   // The front card slides down past the stack while the rest step forward, then tucks in at the back.
   const tuck = (moving) => {
@@ -881,7 +910,7 @@ export function mount(root, ctx) {
   };
   root.querySelector('.home-tabs').onkeydown = (event) => {
     const tabs = $$('[data-home-tab]', root), at = tabs.indexOf(document.activeElement);
-    const next = { ArrowRight: at + 1, ArrowLeft: at - 1 }[event.key];
+    const next = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1 }[event.key];
     if (at < 0 || next === undefined) return;
     event.preventDefault();
     const i = (next + tabs.length) % tabs.length;

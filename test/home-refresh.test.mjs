@@ -51,10 +51,10 @@ test('home catalog notifications preserve unchanged images and tabs, but refresh
   const box = (name) => ({ set innerHTML(value) { calls.push([name, value]); } });
   const proof = box('proof'), strip = box('strip'), blind = {};
   const oldDeck = { id: 'a' }, nextDeck = { id: 'a', title: 'fresh metadata' };
-  const tabList = Object.assign(box('tabs'), { scrollLeft: 42,
+  const tabList = Object.assign(box('tabs'), { scrollLeft: 42, contains: () => false,
     children: [{ style: { setProperty: () => calls.push(['progress']) } }] });
   const state = { root: { querySelector: (selector) => selector === '.home-proof' ? proof : blind },
-    recentSection: { querySelector: () => strip }, tabList,
+    recentSection: { querySelector: () => strip }, tabList, document: {},
     ctx: { DATA: { tasks: [nextDeck] }, settleImages: () => {} },
     platform: { available: true }, catalogReady: () => true,
     statusMarkup: () => state.proof, tabsMarkup: (selected = 0) => `${state.tabs}:${selected}`,
