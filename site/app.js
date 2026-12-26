@@ -830,14 +830,30 @@ function loadTaskScores(t) {
 }
 async function mountTaskBoard() {
   const body = $('#board-body');
-  if (!body || body.dataset.mounted) return;
+  if (!body) return;
+  if (body.dataset.mounted) return taskBoard?.refresh();
   body.dataset.mounted = '1';
   const t = DATA.tasks.find((task) => task.id === taskState.task);
+  const panel = body.closest('[data-panel]');
+  const visible = () => body.isConnected && !panel.hidden;
   try {
-    const { mountBoard } = await import('./leaderboard.js');
-    if (!body.isConnected) return;
-    taskBoard = mountBoard(body, { ...context(), task: t, embedded: true });
+    const { mountBoard, watchBoardRefresh } = await import('./leaderboard.js');
+    if (!visible()) { delete body.dataset.mounted; return; }
+    const board = mountBoard(body, { ...context(), task: t, embedded: true,
+      onLoad(data) {
+        live.update(data);
+        if (!body.isConnected || scoredTask !== t.id) return;
+        // Only configuration keys can update an existing score sort.
+        if (data.by === 'config') {
+          taskScores = new Map(data.rows.map((row) => [row.key, row.score]));
+          if (resultSort === 'score') applySort(t);
+        } else scoredTask = null;
+      },
+    });
+    const live = watchBoardRefresh(() => board.reload(), visible);
+    taskBoard = { refresh: live.refresh, destroy() { live.destroy(); board.destroy(); } };
   } catch (error) {
+    delete body.dataset.mounted;
     if (body.isConnected) void showLoadFailure(body, error, '榜单加载失败');
   }
 }
@@ -1044,7 +1060,7 @@ function renderTask(t) {
     </section>` : ''}
 
     ${platform.available && votedTask(t) ? `<section id="board" data-panel="board" class="block wrap" hidden>
-      <div class="block-head"><h2>榜单</h2><p>这道题的盲评结果 · 按模型与推理档位分别计分</p>${(pool?.entries ?? 0) >= 2 ? `<a class="block-hint text-link" href="#/arena/${esc(t.id)}">参与这道题的盲评${icon('right')}</a>` : ''}</div>
+      <div class="block-head"><h2>榜单</h2><p>按配置区分推理档位，按模型合并档位</p>${(pool?.entries ?? 0) >= 2 ? `<a class="block-hint text-link" href="#/arena/${esc(t.id)}">参与这道题的盲评${icon('right')}</a>` : ''}</div>
       <div id="board-body"><p class="muted">正在载入榜单…</p></div>
     </section>` : ''}
     ${footer()}</main></div>

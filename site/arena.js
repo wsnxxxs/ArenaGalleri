@@ -638,8 +638,16 @@ function match(root, ctx, first, scope) {
   let promptDrawn = false;
   function drawPrompt() {
     if (promptDrawn) return;
+    const version = state.match?.promptVariant;
+    const variant = task.promptVariants?.find((v) => v.id === version);
+    const needsVersion = version || task.promptVariants?.length > 1;
+    const prompt = variant?.prompt ?? (needsVersion ? null : task.prompt);
+    const content = prompt == null
+      ? `<p class="muted">${state.match ? '本组的提示词版本无法确认，暂不展示原文。' : '抽取作品后显示本组提示词。'}</p>`
+      : `${variant?.label ? `<p class="badge" data-i18n-ignore>${esc(variant.label)}</p>` : ''}
+        <pre class="arena-prompt-text" data-i18n-ignore>${linkReferences(prompt, task.references, task.id)}</pre>`;
     $('[data-prompt-body]', el).innerHTML = `${referenceSheet(task.references, { key: task.id, credit: task.referenceCredit })}
-        <pre class="arena-prompt-text">${linkReferences(task.prompt, task.references, task.id)}</pre>`;
+        ${content}`;
     promptDrawn = true;
     $('.guide', el).scrollTop = 0;
   }
@@ -650,6 +658,10 @@ function match(root, ctx, first, scope) {
     $('[data-title]', el).textContent = t.title;
     $('[data-prompt-title]', el).textContent = t.title;
     $('[data-board]', el).href = `#/leaderboard/${t.id}`;
+    resetPrompt();
+  }
+
+  function resetPrompt() {
     if (promptDrawn && !state.prompt) $('[data-prompt-body]', el).replaceChildren();
     promptDrawn = false;
     if (state.prompt) drawPrompt();
@@ -883,6 +895,7 @@ function match(root, ctx, first, scope) {
     $('.arena-switched', el)?.remove();
     // Every pair starts side by side at an even split, so the last pair's layout favours neither.
     Object.assign(state, { match: null, result: null, unsealed: false, ready: {}, loadErrors: {}, seen: { a: true }, controls: {}, controlsShown: {}, split: 0.5, lastSplit: 0.5, side: 'a', slow: false, held: null, needVerify: null, step: 'overall', aspectPick: null });
+    if (!prefetched && (task.promptVariants?.length || state.prompt)) resetPrompt();
     if (!prefetched) {
       drawSplit();
       for (const body of $$('[data-body]', el)) {
@@ -926,8 +939,9 @@ function match(root, ctx, first, scope) {
         if (!answer) throw Object.assign(new Error('完成人机验证才能继续盲评'), { code: 'challenge-cancelled' });
         drawn = answer.value;
       }
-      if (drawn.task !== task) setTask(drawn.task);
       state.match = drawn.match;
+      if (drawn.task !== task) setTask(drawn.task);
+      else if (task.promptVariants?.length || state.match.promptVariant) resetPrompt();
       Object.assign(state, { step: state.match.aspect ? 'aspect' : 'overall', hint: !state.compact });
       if (state.round > 0 && task !== earlier) noteSwitch();
       state.round++;
@@ -1250,7 +1264,7 @@ function match(root, ctx, first, scope) {
     });
   }
 
-  let alive = true;
+  let alive = true, signingInAtEntry = false, waitingForNotice = false;
   async function start() {
     const version = accountVersion();
     let seen = false;
@@ -1258,18 +1272,24 @@ function match(root, ctx, first, scope) {
     // The trial asks for an administrator's account instead.
     if (platform.available && !platform.user && !seen && !guided) {
       let selection;
+      waitingForNotice = true;
       try { selection = await countNotice(); } catch (error) {
         if (!alive || version !== accountVersion() || error.name === 'AbortError') return;
         state.error = error;
         for (const body of $$('[data-body]', el)) body.innerHTML = `<div class="arena-layer"><div class="board-empty arena-empty"><p class="board-empty-title">${esc(error.message)}</p><div class="board-empty-actions"><button class="btn primary" data-a="retry-policy">重试加载</button><a class="btn" href="#/arena">返回盲评大厅</a></div></div></div>`;
         drawBar();
         return;
-      }
+      } finally { waitingForNotice = false; }
       if (!selection || !alive || version !== accountVersion()) return;
       try { sessionStorage.setItem(NOTICE, '1'); } catch { /* private mode */ }
       const { answer } = selection;
-      if (answer === 'count') await requireUser('登录后，这一轮的选择会同时计入精选榜。');
-      if (answer === 'register') await openAuth({ mode: 'register' });
+      if (answer === 'count' || answer === 'register') {
+        signingInAtEntry = true;
+        try {
+          if (answer === 'count') await requireUser('登录后，这一轮的选择会同时计入精选榜。');
+          else await openAuth({ mode: 'register' });
+        } finally { signingInAtEntry = false; }
+      }
     }
     if (alive) next();
   }
@@ -1302,6 +1322,13 @@ function match(root, ctx, first, scope) {
         entryToken = '';
         state.busy = false;
         state.pin = pinned();
+        resetPrompt();
+        if (platform.user && !state.round) {
+          // The local sign-in dialog resumes start(). A different tab signing in
+          // cancels the pending guest notice, so this page must draw its own pair.
+          if (signingInAtEntry) return;
+          if (waitingForNotice) return next();
+        }
         return showError(new Error('登录状态已变化，请重新抽取'));
       }
       if (!state.error) update();

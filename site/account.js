@@ -208,7 +208,7 @@ function workRow(ctx, w, { bucket = null, questions = [], picked } = {}) {
       <div class="actions">
         ${admin
           ? adminAction(w, bucket)
-          : `${w.status === 'unverified' && task ? `<button class="btn sm" data-edit-work="${esc(pickId(w))}">编辑信息</button>` : ''}<button class="icon-btn" data-delete="${esc(pickId(w))}" title="下架作品" aria-label="下架「${esc(w.title)}」">${icon('trash')}</button>`}
+          : `${w.status === 'unverified' && w.moderation?.status !== 'rejected' && task ? `<button class="btn sm" data-edit-work="${esc(pickId(w))}">编辑信息</button>` : ''}<button class="icon-btn" data-delete="${esc(pickId(w))}" title="下架作品" aria-label="下架「${esc(w.title)}」">${icon('trash')}</button>`}
       </div>
     </div>
   </article>`;

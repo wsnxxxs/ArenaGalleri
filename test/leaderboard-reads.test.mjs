@@ -8,7 +8,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 const data = (tag = 'fresh') => ({ by: 'config', rows: [], unranked: [], totals: { votes: 3, voters: 2 }, tag });
 
-function environment(cached = null) {
+function environment(cached = null, scope = {}) {
   const reads = [], rendered = [], attributes = new Map(), timers = new Map();
   let timerId = 0, memory = cached;
   const container = Object.assign(new EventTarget(), {
@@ -26,7 +26,7 @@ function environment(cached = null) {
     }, recall: () => memory,
   };
   vm.runInNewContext(source.replace(/^import .*$/gm, '').replace(/^export /gm, '') + '\nglobalThis.mountBoardForTest = mountBoard;', state);
-  const board = state.mountBoardForTest(container, { embedded: false, onData: value => rendered.push(value) });
+  const board = state.mountBoardForTest(container, { embedded: false, ...scope, onData: value => rendered.push(value) });
   const click = selector => {
     const event = new Event('click');
     Object.defineProperty(event, 'target', { value: { closest: query => query === selector ? { dataset: { boardUnit: 'model' } } : null } });
@@ -34,6 +34,26 @@ function environment(cached = null) {
   };
   return { board, reads, rendered, container, attributes, timers, click };
 }
+
+test('an empty board distinguishes no comparisons from no published entries, including source filters', async () => {
+  for (const filtered of [false, true]) for (const votes of [0, 68]) {
+    const task = 'one';
+    const e = environment(null, { task: { id: task }, embedded: !filtered });
+    try {
+      e.reads[0].resolve({ ...data(), task, minimumGames: 21, totals: { votes, voters: votes ? 9 : 0, entries: votes ? 15 : 0 },
+        filters: filtered ? { provider: 'official' } : undefined });
+      await e.board.ready;
+      const html = e.container.innerHTML;
+      if (votes) {
+        assert.match(html, /暂无配置上榜/);
+        assert.doesNotMatch(html, /第一批盲评|暂无有效比较|还没有可计分/);
+        if (!filtered) assert.match(html, /本题共 68 场有效比较 · 9 人参与 · 15 个配置参评 · 0 个配置上榜/);
+      } else {
+        assert.match(html, filtered ? /这个筛选下还没有可计分的比较/ : /暂无有效比较/);
+      }
+    } finally { e.board.destroy(); }
+  }
+});
 
 test('board reads coalesce, cancel a previous scope, and keep the new request busy until its own answer', async () => {
   const e = environment();

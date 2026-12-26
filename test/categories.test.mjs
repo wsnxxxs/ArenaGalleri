@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createQuestionSearch, matchesQuery, searchMatch } from '../site/categories.js';
+import { createQuestionSearch, matchesQuery, searchMatch, templatesOf } from '../site/categories.js';
+
+test('the PDF upload hint overrides the public compatibility template only on PDF questions', () => {
+  const task = { category: '静态网页', templates: ['static'] };
+  assert.deepEqual(templatesOf({ ...task, uploadTemplate: 'pdf' }), ['pdf']);
+  assert.deepEqual(templatesOf({ ...task, templates: ['pdf'] }), ['pdf']);
+  assert.deepEqual(templatesOf(task), ['static']);
+  assert.deepEqual(templatesOf({ category: '建模', templates: ['static', 'vite'] }), ['static']);
+  assert.deepEqual(templatesOf({ category: '音乐', uploadTemplate: 'pdf' }), ['audio']);
+});
 
 const task = { title: '黑洞', summary: '事件视界', category: '建模', domains: ['天文'], tags: ['Legacy'],
   prompt: '用 Three.js 模拟引力透镜，\n并用 OrbitControls 控制视角', promptVariants: [{ id: 'short', prompt: '加入 WebGPU 后处理' }] };

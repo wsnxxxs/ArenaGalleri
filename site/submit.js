@@ -21,6 +21,7 @@ const POLL_LIMIT = 40;
 
 // What each format's dropzone accepts: the picker filter, the name check and its message.
 const FILES = {
+  pdf: { accept: '.pdf,application/pdf', pattern: /\.pdf$/i, prompt: '拖入单个 .pdf 文件', error: '这道题只接受单个 PDF 文件，请选择 .pdf 文件。' },
   text: { accept: '.txt,.md,.markdown,text/plain,text/markdown', pattern: /\.(txt|md|markdown)$/i, prompt: '拖入 .txt 或 .md 文本文件', error: '文学作品请上传 .txt 或 .md 文本文件' },
   static: { accept: '.html,.htm,text/html', pattern: /\.html?$/i, prompt: '拖入单个 HTML 文件', error: '设计和三维作品请上传单个 .html 文件' },
   audio: { accept: '.mp3,audio/mpeg', pattern: /\.mp3$/i, prompt: '拖入单个 .mp3 音频文件', error: '音乐作品必须只上传一个 .mp3 文件（不接受压缩包或其他音频格式）' },
@@ -129,6 +130,10 @@ export function uploadFlow(root, ctx, options) {
 
   // One line under the dropzone with what most often goes wrong; the rest folds away.
   function fileRules() {
+    if (state.template === 'pdf') return {
+      summary: ['单个 PDF 文件', `最大 ${formatBytes(maxBytes())}`],
+      rules: ['请上传未加密的 PDF 文件，不接受 HTML 或压缩包。', '请在试加载窗口逐页检查排版与图片。'],
+    };
     if (state.template === 'text') return {
       summary: ['UTF-8 编码', '最多 20 万字符', `最大 ${formatBytes(maxBytes())}`],
       rules: ['内容为模型生成的原文。Markdown 支持标题、段落、列表、引用、强调、代码、表格与 LaTeX 公式（$…$、$$…$$）；纯文本与 .txt 原样显示，不解析公式。',
@@ -266,7 +271,9 @@ export function uploadFlow(root, ctx, options) {
   const confirmText = () => {
     const t = state.trial;
     const warned = t.errors.length || t.failed.length || t.blocked.length || state.draft?.checks.some((c) => c.state === 'warn');
-    return `${isText() ? '我已看过排版后的全文' : state.template === 'audio' ? '我已试听过音频并查看全程频谱' : '我已亲自操作过作品'}，它与题目相符${warned ? '，也看过了上面的提示' : ''}`;
+    const checked = isText() ? '我已看过排版后的全文' : state.template === 'audio' ? '我已试听过音频并查看全程频谱'
+      : state.template === 'pdf' ? '我已逐页检查 PDF' : '我已亲自操作过作品';
+    return `${checked}，它与题目相符${warned ? '，也看过了上面的提示' : ''}`;
   };
 
   function stepTwo() {
@@ -348,7 +355,7 @@ export function uploadFlow(root, ctx, options) {
         <div class="submit-main">${state.result ? done() : [
           options.lead?.html() ?? '',
           step(1, steps[offset], options.fileNote ?? '', stepOne(), { doneStep: Boolean(state.draft), action: state.draft ? `<button class="link step-action" data-act="restart">${isText() ? '修改原文' : '重新选择文件'}</button>` : '' }),
-          step(2, steps[offset + 1], state.draft && !state.confirmed ? isText() ? '请在下面通读一遍' : '请在下面亲自操作一遍' : '', stepTwo(), { locked: !state.draft, doneStep: state.confirmed }),
+          step(2, steps[offset + 1], state.draft && !state.confirmed ? isText() ? '请在下面通读一遍' : state.template === 'pdf' ? '请在试加载窗口逐页检查排版与图片。' : '请在下面亲自操作一遍' : '', stepTwo(), { locked: !state.draft, doneStep: state.confirmed }),
           step(3, options.infoLabel ?? '作品信息', state.confirmed ? '核验时会对照这些信息' : '', stepThree(), { locked: !state.confirmed }),
         ].join('')}</div>
         ${state.result ? '' : `<aside class="submit-aside">
@@ -628,6 +635,8 @@ export function uploadFlow(root, ctx, options) {
     if (!platform.user) return;
     try {
       const { draft } = await api(`drafts?task=${encodeURIComponent(draftTask)}`);
+      const format = draft?.template ?? draft?.checks?.find((check) => check.id === 'format')?.template;
+      if (draft && (format === 'pdf') !== (state.template === 'pdf')) return;
       if (active && draft && !state.draft && !state.uploading) { state.resumable = draft; draw(); }
     } catch { /* an older API has no draft lookup */ }
   }

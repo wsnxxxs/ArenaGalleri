@@ -47,7 +47,8 @@ test('rankings wait for the server update time, coalesce reads, and stop after l
   let live;
   try {
     const { watchBoardRefresh } = await import('../site/leaderboard.js');
-    live = watchBoardRefresh(() => { calls++; return new Promise((resolve) => { finish = resolve; }); });
+    let panelVisible = true;
+    live = watchBoardRefresh(() => { calls++; return new Promise((resolve) => { finish = resolve; }); }, () => panelVisible);
     assert.equal(delay, 600_000);
     globalThis.window.dispatchEvent(new Event('focus'));
     globalThis.window.dispatchEvent(new Event('online'));
@@ -55,7 +56,12 @@ test('rankings wait for the server update time, coalesce reads, and stop after l
     live.update({ nextUpdateAt: new Date(120_000).toISOString() });
     assert.equal(delay, 120_000, 'join the shared snapshot deadline instead of starting a new ten-minute window');
     now = 120_000;
-    const first = tick();
+    panelVisible = false;
+    await tick();
+    globalThis.window.dispatchEvent(new Event('focus'));
+    assert.equal(calls, 0, 'a hidden question panel does not refresh');
+    panelVisible = true;
+    const first = live.refresh();
     globalThis.window.dispatchEvent(new Event('focus'));
     await tick();
     assert.equal(calls, 1, 'do not overlap a slow refresh');

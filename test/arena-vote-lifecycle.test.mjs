@@ -8,6 +8,57 @@ const source = readFileSync(new URL('../site/arena.js', import.meta.url), 'utf8'
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 const chunk = (first, last) => source.slice(source.indexOf(first), source.indexOf(last, source.indexOf(first)));
 
+test('initial sign-in and registration draw once, while an account change during a pair invalidates it', async () => {
+  for (const answer of ['count', 'register', 'other-tab']) {
+    const auth = deferred();
+    let version = 0, draws = 0;
+    const e = { platform: { available: true, user: null }, accountVersion: () => version, owner: version,
+      state: { round: 0 }, drawGeneration: 0, frameLoads: new Map(), guided: false, task: {},
+      activeDraw: null, policyController: null, placeController: null, voteController: null, humanSheet: null, notice: null,
+      countNotice: async () => answer === 'other-tab' ? auth.promise : { answer },
+      requireUser: () => auth.promise, openAuth: () => auth.promise,
+      resetGate() {}, resetPrompt() {}, drawMode() {}, setTask() {}, dropPrefetch() {}, pinned: () => null,
+      next() { if (!e.state.error) draws++; }, showError(error) { e.state.error = error; } };
+    const entry = chunk('  let alive = true, signingInAtEntry', '    destroy() {');
+    vm.runInNewContext(`globalThis.page = (() => {${entry} }; })()`, e);
+    await new Promise(setImmediate);
+    e.platform.user = { id: 'signed-in' };
+    version++;
+    e.page.onPlatformChange();
+    assert.equal(draws, answer === 'other-tab' ? 1 : 0);
+    assert.equal(e.state.error, undefined);
+    auth.resolve(e.platform.user);
+    await new Promise(setImmediate);
+    assert.equal(draws, 1);
+    e.state.round = 1;
+    e.state.match = { id: 'old' };
+    version++;
+    e.page.onPlatformChange();
+    assert.equal(e.state.match, null);
+    assert.match(e.state.error.message, /登录状态已变化/);
+  }
+});
+
+test('the prompt drawer changes version on the same task and never guesses a missing version', () => {
+  const body = { replaceChildren() { this.innerHTML = ''; } };
+  const e = { task: { prompt: 'LONG', promptVariants: [{ id: 'short', label: '短版', prompt: 'SHORT' }, { id: 'long', prompt: 'LONG' }] },
+    state: { prompt: true, match: { promptVariant: 'short' } }, el: {}, $: () => body,
+    esc: String, referenceSheet: () => '', linkReferences: String };
+  vm.runInNewContext(chunk('  let promptDrawn =', '  function drawMode()'), e);
+  e.drawPrompt();
+  assert.match(body.innerHTML, /短版[\s\S]+SHORT/);
+  assert.doesNotMatch(body.innerHTML, /LONG/);
+  e.state.match = { promptVariant: 'long' };
+  e.resetPrompt();
+  assert.match(body.innerHTML, /LONG/);
+  e.state.match = {};
+  e.resetPrompt();
+  assert.doesNotMatch(body.innerHTML, /LONG|SHORT/);
+  e.task = { prompt: 'ORIGINAL' };
+  e.resetPrompt();
+  assert.match(body.innerHTML, /ORIGINAL/);
+});
+
 function environment(timeout) {
   let version = 1;
   const reads = [], notices = [], deadlines = [];

@@ -13,7 +13,7 @@ export const CATEGORIES = [
   { name: '游戏', label: '游戏', note: '打开即玩的网页游戏：玩法、操作与关卡', slug: 'game', glyph: 'game', templates: ['static'], judging: 'vote' },
   { name: '音乐', label: '音乐', note: '旋律、编曲与音频合成', slug: 'music', glyph: 'music', templates: ['audio'], judging: 'off' },
 ];
-export const TEMPLATE_LABELS = { text: '纯文本 / Markdown', static: '单个 HTML 文件', audio: '单个 MP3 音频' };
+export const TEMPLATE_LABELS = { text: '纯文本 / Markdown', static: '单个 HTML 文件', audio: '单个 MP3 音频', pdf: '单个 PDF 文件' };
 // The backend may send its own list in bootstrap (`domains`); this one stands in without it.
 export const DOMAIN_GROUPS = [
   { title: '理工与健康', domains: ['数学', '物理', '化学', '生物', '天文', '计算机技术', '工程技术', '医学健康', '地理环境'] },
@@ -37,8 +37,11 @@ export function aiScoreOf(work) {
 }
 // Questions that predate formats take their category's; the category itself is never a tag.
 // Pages arrive as one HTML file only: questions stored with the retired ZIP format `vite` take `static`.
-export const templatesOf = (task) => [...new Set((task.templates?.length ? task.templates : categoryOf(task.category)?.templates ?? ['static'])
-  .map((type) => (type === 'vite' ? 'static' : type)))];
+export function templatesOf(task) {
+  if (task.category === '静态网页' && (task.uploadTemplate === 'pdf' || task.templates?.includes('pdf'))) return ['pdf'];
+  return [...new Set((task.templates?.length ? task.templates : categoryOf(task.category)?.templates ?? ['static'])
+    .map((type) => (type === 'vite' ? 'static' : type)))];
+}
 export const domainsOf = (task) => task.domains ?? [];
 export const domainList = (platform) => (platform?.domains?.length ? platform.domains : DOMAINS);
 // Groups organize the picker only; the API's list remains authoritative for allowed values.
