@@ -26,6 +26,26 @@ test('copy is matched as a whole phrase and Chinese switches back without changi
   assert.equal(locale(), 'zh-CN');
 });
 
+test('single-question totals and qualification use the active ranking unit in English', () => {
+  setLocale('en');
+  try {
+    assert.equal(translateText('本题共 68 场有效比较 · 9 人参与 · 15 个配置参评 · 7 个配置上榜'),
+      '68 valid comparisons on this question · 9 participants · 15 configurations compared · 7 ranked');
+    assert.match(translateText('每个模型至少参与 10 场有效比较才能上榜。上榜后不足 30 场标为「暂定」。'), /Each model needs at least 10 .*provisional until 30/);
+    assert.match(translateText('盲评进行中，暂无配置上榜'), /No configurations are ranked yet/);
+  } finally { setLocale('zh-CN'); }
+});
+
+test('PDF file checks, review decisions and unavailable prompt versions translate', () => {
+  setLocale('en');
+  try {
+    assert.equal(translateText('单个 PDF 文档 · 2 页 · 纵向 · 1 KB'), '2-page PDF · Portrait · 1 KB');
+    assert.equal(translateText('单个 PDF 文档 · 1 页 · 横向 · 500 KB'), '1-page PDF · Landscape · 500 KB');
+    assert.match(translateText('内容审核未通过，不能修改作品信息。请删除后修改并重新上传。'), /cannot be edited/);
+    assert.match(translateText('本组的提示词版本无法确认，暂不展示原文。'), /version could not be confirmed/);
+  } finally { setLocale('zh-CN'); }
+});
+
 test('formatting follows the selected locale', () => {
   setLocale('en');
   assert.equal(formatNumber(1234), '1,234');

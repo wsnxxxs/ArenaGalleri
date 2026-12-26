@@ -93,6 +93,8 @@ const messages = {
   '正在抽取一组作品…': 'Drawing a pair…',
   '正在抽取一组作品': 'Drawing a pair',
   '登录状态已变化，请重新抽取': 'Your sign-in state changed. Please draw a new pair.',
+  '本组的提示词版本无法确认，暂不展示原文。': 'The prompt is hidden because its version could not be confirmed for this pair.',
+  '抽取作品后显示本组提示词。': 'The prompt will appear when the pair is ready.',
   '抽取作品超时，请重试': 'Drawing a pair timed out. Please try again.',
   '正在提交选择…': 'Submitting your choice…',
   '提交结果未确认，请重试或跳过。已提交的选择不会更改。': 'Submission could not be confirmed. Try again or skip. A choice already submitted stays recorded.',

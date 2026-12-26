@@ -13,13 +13,17 @@ const UNITS = { config: '按配置', model: '按模型' };
 const THIN = { tasks: 2, votes: 50 };
 const MIN_WORKS = 5;
 const MIN_GAMES = 21;
+// Old API responses and cross-question boards keep the original threshold.
+const minimumGames = (data) => data.task && Number.isInteger(data.minimumGames) && data.minimumGames > 0
+  ? data.minimumGames : MIN_GAMES;
 
 export function visibleBoardEntries(data, showSmallSamples = false) {
-  const visible = (row) => row.games >= MIN_GAMES && (showSmallSamples || row.works >= MIN_WORKS);
+  const minimum = minimumGames(data);
+  const visible = (row) => row.games >= minimum && (showSmallSamples || row.works >= MIN_WORKS);
   return { rows: data.rows.filter(visible), unranked: [] };
 }
 
-export function watchBoardRefresh(reload) {
+export function watchBoardRefresh(reload, visible = () => true) {
   let pending = false, stopped = false, timer, nextAt;
   const schedule = (data) => {
     if (stopped) return;
@@ -29,9 +33,14 @@ export function watchBoardRefresh(reload) {
     timer = setTimeout(refresh, nextAt - Date.now());
   };
   const refresh = async () => {
-    if (stopped || document.visibilityState === 'hidden' || pending || Date.now() < nextAt) return;
+    if (stopped || document.visibilityState === 'hidden' || !visible() || pending || Date.now() < nextAt) return;
     pending = true;
-    try { schedule(await reload()); } catch { schedule(); } finally { pending = false; }
+    const previous = timer;
+    try {
+      const data = await reload();
+      // A unit switch or onLoad may already have scheduled a newer snapshot.
+      if (previous === timer) schedule(data);
+    } catch { if (previous === timer) schedule(); } finally { pending = false; }
   };
   schedule();
   document.addEventListener('visibilitychange', refresh);
@@ -66,7 +75,9 @@ export const boardNotes = (open = false, curated = null, limitWorks = true) => `
     <div><dt>领域</dt><dd>选择领域时只统计属于该领域的题目，可以和类型叠加；一道题属于两个领域时，它的比较在两边都完整计入。领域内少于 ${THIN.tasks} 道题有比较、或有效比较少于 ${THIN.votes} 次时标为「样本不足」，名次仅供参考。</dd></div>
     <div><dt>计入</dt><dd>统计全部计票的选择，包括 Lv0 成员、未绑定邮箱的账号和未登录的访客（访客按浏览器区分）；同一用户对同一对作品只计一次，跳过不计。同一配置（按模型时为同一模型）的两件作品之间的比较不参与计分，也不计入有效比较数。作品被标记存疑或删除后，相关投票自动移出，恢复后重新计入。</dd></div>`}
     <div><dt>单位</dt><dd>「按配置」把同一模型的不同推理档位分开计分；「按模型」把它们合并。</dd></div>
-    <div><dt>显示</dt><dd>每个模型或配置在当前榜单范围内至少有 21 场有效比较才显示。${limitWorks ? '默认再隐藏作品少于 5 件的条目，可勾选显示，不能绕过场次门槛。' : ''}比较少于 30 场仍标为「暂定」。</dd></div>
+    <div><dt>显示</dt><dd>${limitWorks
+      ? '每个模型或配置在当前榜单范围内至少有 21 场有效比较才显示。默认再隐藏作品少于 5 件的条目，可勾选显示，不能绕过场次门槛。比较少于 30 场仍标为「暂定」。'
+      : '每场有效比较计入本题总场次，参与的双方各记 1 场。每个模型或配置单独累计上榜场次。'}</dd></div>
     <div><dt>来源筛选</dt><dd>按 Harness 或服务商筛选时，只统计两件作品在投票当时都满足条件的比较；计分单位不变。服务商分为官方、非官方，未填写的为「未注明」；只填了「其他」的 Harness 和未记录来源的较早投票按「未注明」统计。</dd></div>
     <div><dt>不计分</dt><dd>表情互动与浏览次数都不影响榜单。</dd></div>
     <div><dt>更新</dt><dd>每 10 分钟计算一次，新投票将在下一次更新时计入。</dd></div>
@@ -130,7 +141,9 @@ export function mountBoard(container, ctx) {
     const hiddenCount = limitWorks && !showSmallSamples ? visibleBoardEntries(data, true).rows.length - rows.length : 0;
     const unsupported = (filterActive() && !data.filters) || (ctx.category && data.category === undefined) || (ctx.domain && data.domain === undefined);
     const thin = ctx.domain && data.domain !== undefined && rows.length && ((totals.tasks ?? 0) < THIN.tasks || totals.votes < THIN.votes);
-    const meta = `${totals.votes} 次有效比较 · ${totals.voters} 位参与者 · ${rows.length} 个${unit === 'model' ? '模型' : '配置'}有评分${data.filters ? ' · 仅统计两件作品来源都符合筛选的比较' : ''}`;
+    const entry = unit === 'model' ? '模型' : '配置';
+    const participation = Number.isInteger(totals.entries) ? ` · ${totals.entries} 个${entry}参评` : '';
+    const meta = `本题共 ${totals.votes} 场有效比较 · ${totals.voters} 人参与${participation} · ${rows.length} 个${entry}上榜`;
     // On the full page the sidebar already counts comparisons and voters, so search leads the toolbar.
     const search = `<label class="collection-search">${icon('search')}<input type="search" data-board-search aria-label="搜索模型" placeholder="搜索模型" value="${esc(text)}"></label>`;
     const unitControl = `<div class="seg" role="group" aria-label="计分单位">${Object.entries(UNITS).map(([value, text]) => `<button data-board-unit="${value}" aria-pressed="${value === unit}">${text}</button>`).join('')}</div>`;
@@ -139,7 +152,7 @@ export function mountBoard(container, ctx) {
       : `<div class="board-head"><p class="board-meta">${meta}</p>${unitControl}</div>`)
       + `<p class="board-meta"><span>每 10 分钟更新一次</span>${data.updatedAt ? ` · <span>最近计算</span> <time datetime="${esc(data.updatedAt)}" data-i18n-time="${esc(data.updatedAt)}">${esc(formatTime(data.updatedAt))}</time>` : ''}</p>`
       + (limitWorks ? `<div class="board-display"><label class="board-sample-toggle"><input type="checkbox" data-board-small${showSmallSamples ? ' checked' : ''}><span>显示作品少于 5 件的条目</span></label>${hiddenCount ? `<span class="board-meta">已隐藏 ${hiddenCount} 个作品不足 5 件的条目</span>` : ''}</div>` : '')
-      + '<p class="muted">当前范围内至少有 21 场有效比较才显示；21–29 场标为暂定。</p>'
+      + `<p class="muted">每个${entry}至少参与 ${minimumGames(data)} 场有效比较才能上榜。上榜后不足 30 场标为「暂定」。</p>`
       + (ctx.curated && unit === 'config' ? '<p class="muted">入榜同时要求模型与当前配置各有至少 21 场有效比较。</p>' : '')
       + (ctx.curated && rows.length && totals.votes < 50 ? `<p class="muted">精选榜刚开始计票：目前 ${totals.votes} 次有效比较，名次可能随新票大幅变动。</p>` : '')
       + (unsupported ? '<p class="muted">后端暂不支持这项筛选，下面是未筛选的榜单。</p>' : '')
@@ -149,15 +162,15 @@ export function mountBoard(container, ctx) {
     }
     if (!rows.length && data.filters) {
       return `${head}<div class="board-empty">
-        <p class="board-empty-title">这个筛选下还没有可计分的比较</p>
-        <p>只有两件作品在投票时来源都符合筛选的比较才计入。${unranked.length ? `符合条件的${unit === 'model' ? '模型' : '配置'}有 ${unranked.length} 个。` : ''}</p>
+        <p class="board-empty-title">${totals.votes ? `当前筛选下暂无${entry}上榜` : '这个筛选下还没有可计分的比较'}</p>
+        <p>只有两件作品在投票时来源都符合筛选的比较才计入。</p>
       </div>`;
     }
     if (!rows.length && ctx.curated) return `${head}${curatedEmpty(data)}`;
     if (!rows.length) {
       return `${head}<div class="board-empty">
-        <p class="board-empty-title">${esc(ctx.emptyTitle ?? '榜单还在等第一批盲评')}</p>
-        <p>票数积累之前，这里不给出没有依据的名次。${unranked.length ? `目前有 ${unranked.length} 个${unit === 'model' ? '模型' : '配置'}的已验证作品在等待比较。` : ''}</p>
+        <p class="board-empty-title">${totals.votes ? `盲评进行中，暂无${entry}上榜` : '暂无有效比较'}</p>
+        <p>${totals.votes ? `每场有效比较只给参与的两个${entry}各记 1 场。` : '参与盲评，选出你更喜欢的作品。'}</p>
         <a class="btn primary sm" href="#/arena${ctx.task ? `/${esc(ctx.task.id)}` : ''}">${icon('blind')}去盲评</a>
       </div>`;
     }
@@ -380,8 +393,8 @@ export function mount(root, ctx) {
         : `统计认证成员${since ? `自 ${formatDate(since)} 起` : ''}在精选题上的选择，并纳入普通管理员和高级管理员的历史有效票。题目由管理员挑选，和大众榜分开计票。`;
     root.innerHTML = `${ctx.pageStart({ title: '排行榜', section: 'leaderboard', heading: scopeTitle, headingOriginal: Boolean(task), crumbs, description,
       meta: `<dl class="side-stats" data-stats>
-          ${stat('有效比较', !curated && platform.activityReady ? pad(platform.totals.votes) : '—')}
-          ${stat('参与者', !curated && platform.activityReady ? pad(platform.totals.voters) : '—')}
+          ${stat(task ? '本题有效比较' : '有效比较', !task && !curated && platform.activityReady ? pad(platform.totals.votes) : '—')}
+          ${stat('参与者', !task && !curated && platform.activityReady ? pad(platform.totals.voters) : '—')}
         </dl>`,
       nav: `<div class="board-nav-groups">
       <section class="board-nav-group">
@@ -411,11 +424,10 @@ export function mount(root, ctx) {
       domain,
       tracks: task || track || domain || curated ? null : tracks,
       toolbar: () => domainSelect + taskSelect(),
-      emptyTitle: domain ? `${domain}榜单还在等第一批盲评` : track && !task ? `${track.label}榜单还在等第一批盲评` : undefined,
       onLoad: (data) => live?.update(data),
       onData: (data, { visibleRows }) => {
         const stats = $('[data-stats]', root);
-        if (stats) stats.innerHTML = stat('有效比较', pad(data.totals.votes)) + stat('参与者', pad(data.totals.voters)) + stat(data.by === 'model' ? '上榜模型' : '上榜配置', pad(visibleRows));
+        if (stats) stats.innerHTML = stat(task && !data.filters ? '本题有效比较' : '有效比较', pad(data.totals.votes)) + stat('参与者', pad(data.totals.voters)) + stat(data.by === 'model' ? '上榜模型' : '上榜配置', pad(visibleRows));
       },
     });
     live = watchBoardRefresh(() => board.reload());

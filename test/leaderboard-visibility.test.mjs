@@ -22,6 +22,10 @@ test('sample visibility respects the five-work boundary without changing scores,
     const boundary = { rows: [{ works: 12, games: 20 }, { works: 1, games: 21 }], unranked: [] };
     assert.deepEqual(visibleBoardEntries(boundary).rows, []);
     assert.deepEqual(visibleBoardEntries(boundary, true).rows, boundary.rows.slice(1));
+    const single = { ...boundary, task: 'one', minimumGames: 10, rows: [9, 10, 20, 21].map(games => ({ games, works: 1 })) };
+    assert.deepEqual(visibleBoardEntries(single, true).rows, single.rows.slice(1));
+    assert.deepEqual(visibleBoardEntries({ ...single, minimumGames: 21 }, true).rows, single.rows.slice(3));
+    assert.deepEqual(visibleBoardEntries({ ...single, task: null }, true).rows, single.rows.slice(3));
     assert.deepEqual(data, before);
   }
 });
@@ -42,7 +46,10 @@ test('single-question boards show small entries and aggregate boards renumber af
     const small = { key: 'small', modelName: 'Small sample sentinel', model: 'small',
       rank: 1, works: 1, score: 1300, interval: 100, games: 21, wins: 13, draws: 0, losses: 8, winRate: 13 / 21, provisional: true };
     const large = { ...small, key: 'large', modelName: 'Large sample sentinel', model: 'large', rank: 2, works: 5, score: 1200 };
-    return Response.json({ by: params.get('by'), rows: params.has('task') ? [small] : [small, large],
+    if (params.has('task')) return Response.json({ by: params.get('by'), task: params.get('task'), minimumGames: 10,
+      rows: [{ ...small, games: 10, wins: 7, losses: 3, winRate: 0.7 }], unranked: [],
+      totals: { votes: 19, voters: 3, entries: 5 }, provisionalGames: 30 });
+    return Response.json({ by: params.get('by'), rows: [small, large],
     unranked: [], totals: { votes: 21, voters: 3 }, provisionalGames: 30 });
   };
   try {
@@ -60,9 +67,12 @@ test('single-question boards show small entries and aggregate boards renumber af
         await board.ready;
         assert.equal(delivered.by, by);
         if (task) {
+          const label = by === 'config' ? '配置' : '模型';
+          assert.ok(container.innerHTML.includes(`每个${label}至少参与 10 场`));
+          if (scope === 'embedded') assert.ok(container.innerHTML.includes(`本题共 19 场有效比较 · 3 人参与 · 5 个${label}参评 · 1 个${label}上榜`));
           assert.match(container.innerHTML, /Small sample sentinel/);
           assert.match(container.innerHTML, /class="badge provisional"[^>]*>暂定/);
-          assert.doesNotMatch(container.innerHTML, /data-board-small|5 件/);
+          assert.doesNotMatch(container.innerHTML, /data-board-small|5 件|21 场/);
           assert.equal(visibleRows, 1);
           assert.equal(settings.get('board-show-small-samples'), 'false');
           continue;
